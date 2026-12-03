@@ -302,35 +302,87 @@ class App:
             self.selftalk_window.set_status(f"麦克风不可用：{exc}"[:80])
 
     def diagnose_mic(self) -> None:
-        """录一小段麦克风，把设备和电平直接显示在「我说的话」窗口里。"""
+        """录 6 秒麦克风：报电平 + 直接跑一遍识别，看到底是没声音还是听不清。"""
         if self.selftalk_window is None:
             self.open_selftalk()
         window = self.selftalk_window
+        if window is not None:
+            window.set_status("请对着麦克风说一句话（录 6 秒）…")
 
         def work() -> None:
-            from .voice.audio_backend import probe
-            info = probe(getattr(self.cfg, "mic_device", None), seconds=1.2)
-            self.ui_queue.put(lambda i=info: self._after_mic_probe(i))
+            info: dict = {"ok": False, "text": "", "peak": 0.0, "note": ""}
+            try:
+                from .voice.audio_backend import Recorder
+                from .voice.vad import Segmenter
+                rec = Recorder(getattr(self.cfg, "mic_device", None), seconds=0.1)
+                rec.open()
+                chunks = []
+                for _ in range(60):
+                    chunks.append(rec.read_block(0.1))
+                rec.close()
+                import numpy as np
+                audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+                info.update(ok=True, device=rec.name, backend=rec.backend,
+                            peak=float(np.max(np.abs(audio))) if audio.size else 0.0)
+                self._save_wav(audio, "logs/mic_test.wav")
+                seg = Segmenter(threshold=max(0.0035, float(self.cfg.vad_threshold) * 0.6),
+                                silence_ms=max(380, int(self.cfg.vad_silence_ms)),
+                                min_ms=max(220, self.cfg.vad_min_ms - 150),
+                                max_s=12.0, preroll_ms=320)
+                pieces = []
+                for i in range(0, audio.size, 1600):
+                    pieces.extend(seg.push(audio[i:i + 1600]))
+                pieces.extend(seg.push(np.zeros(16000, dtype=np.float32)))
+                asr = self._ensure_asr()
+                texts = []
+                for piece in pieces:
+                    res = asr.transcribe(piece, language=None, strict=False)
+                    if res and res.get("text"):
+                        texts.append(res["text"])
+                info["text"] = " / ".join(texts)
+                info["note"] = f"切出 {len(pieces)} 段"
+            except Exception as exc:  # noqa: BLE001
+                info["error"] = f"{type(exc).__name__}: {exc}"
+            self.ui_queue.put(lambda i=dict(info): self._after_mic_probe(i))
 
         threading.Thread(target=work, daemon=True, name="mic-probe").start()
-        if window is not None:
-            window.set_status("正在测试麦克风（1 秒）…")
+
+    @staticmethod
+    def _save_wav(audio, rel: str) -> None:
+        try:
+            import wave
+            import numpy as np
+            path = project_root() / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(data.tobytes())
+        except Exception:  # noqa: BLE001
+            pass
 
     def _after_mic_probe(self, info: dict) -> None:
         window = self.selftalk_window
         if window is None:
             return
         if not info.get("ok"):
-            window.set_status(f"麦克风打不开：{info.get('error', '')[:80]}")
+            window.set_status(f"麦克风打不开：{info.get('error', '')[:90]}")
             return
-        if info.get("silent"):
+        peak = float(info.get("peak") or 0.0)
+        text = (info.get("text") or "").strip()
+        if peak < 0.002:
             window.set_status(
-                f"能录到音，但只有底噪（峰值 {info['peak']:.4f}）——"
-                f"检查麦克风是否被静音/离嘴太远。设备：{info['device'][:24]}")
+                f"6 秒里几乎没声音（峰值 {peak:.4f}）——麦克风可能静音/没接。"
+                f"设备：{info.get('device', '')[:26]}")
+            return
+        if text:
+            window.set_status(f"识别到：「{text[:60]}」 · 峰值 {peak:.3f}")
         else:
             window.set_status(
-                f"麦克风正常：{info['device'][:24]} · {info['backend']} "
-                f"{info['samplerate']}Hz · 峰值 {info['peak']:.3f}")
+                f"有声音（峰值 {peak:.3f}）但没识别出内容 · {info.get('note', '')}"
+                f" · 录音已存 logs/mic_test.wav")
 
     def open_sound_settings(self) -> None:
         """打开 Windows 声音设置，方便用户看输入设备和音量。"""

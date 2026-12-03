@@ -51,6 +51,26 @@ def _clean(text: str) -> str:
     return text.strip(" ,.，。")
 
 
+def normalize_audio(audio: np.ndarray, target_rms: float = 0.10,
+                    peak_limit: float = 0.95) -> np.ndarray:
+    """粗粒度 AGC：把一段语音的 RMS 拉到目标值，同时不削顶。
+
+    麦克风音量千差万别（有的峰值 0.8，有的只有 0.005）。Whisper 对
+    音量不是完全免疫，尤其短句；统一电平能明显提升「听不清」的情况。
+    """
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return x
+    peak = float(np.max(np.abs(x)))
+    if peak < 1e-6:
+        return x
+    rms = float(np.sqrt(np.mean(x ** 2)))
+    gain = target_rms / max(rms, 1e-6)
+    gain = min(gain, peak_limit / peak)      # 不削顶
+    gain = max(0.05, min(60.0, gain))
+    return (x * gain).astype(np.float32)
+
+
 def _setup_cuda_dlls() -> None:
     r"""pip 装的 cuBLAS/cuDNN 在 Windows 上不在 DLL 搜索路径里，手动加进去。
 
@@ -207,9 +227,16 @@ class Asr:
             return PROMPTS.get(language)
         return PROMPTS.get(self._last_lang) if self._last_lang else None
 
-    def transcribe(self, audio: np.ndarray, language: str | None = None) -> dict | None:
+    def transcribe(self, audio: np.ndarray, language: str | None = None,
+                   strict: bool = True) -> dict | None:
+        """识别一段语音。
+
+        strict=True  ：给队友语音用（宁可漏，不要瞎编）
+        strict=False ：给「我说的话」用（宁可多认，也不要一直「听不清」）
+        """
         if not self.ensure_loaded():
             return None
+        audio = normalize_audio(audio)
         allow = {str(x).lower() for x in self.cfg.asr_languages}
         prompt = self._prompt_for(language)
         try:
@@ -219,12 +246,12 @@ class Asr:
                     audio,
                     language=language,
                     initial_prompt=prompt,
-                    beam_size=1,
+                    beam_size=1 if strict else 3,
                     vad_filter=False,          # 前面已经有自己的 VAD 切段了，再做一次纯属浪费
                     without_timestamps=True,   # 不要时间戳，解码更快
                     condition_on_previous_text=False,
-                    no_speech_threshold=0.55,
-                    log_prob_threshold=-1.0,
+                    no_speech_threshold=0.55 if strict else 0.9,
+                    log_prob_threshold=-1.0 if strict else -2.0,
                     temperature=0.0,
                 )
                 segs = list(segments)
@@ -243,10 +270,11 @@ class Asr:
         compact = PUNCT_RE.sub(" ", text.lower()).strip()
         if compact in HALLUCINATIONS or any(h in compact for h in HALLUCINATIONS if len(h) > 4):
             return None
-        if no_speech > 0.55 and avg_logprob < -0.75:
-            return None
-        if avg_logprob < -1.1:
-            return None
+        if strict:
+            if no_speech > 0.55 and avg_logprob < -0.75:
+                return None
+            if avg_logprob < -1.1:
+                return None
         if len(PUNCT_RE.sub("", text)) < 2:
             return None
         if allow and lang not in allow and info.language_probability > 0.55:

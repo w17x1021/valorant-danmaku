@@ -16,7 +16,9 @@ import queue
 import threading
 import time
 
-from ..config import Config
+import numpy as np
+
+from ..config import Config, project_root
 from .mic import MicCapture
 from .vad import Segmenter
 
@@ -34,10 +36,13 @@ class SelfTalk:
         self._segs: queue.Queue = queue.Queue(maxsize=16)
         self.capture: MicCapture | None = None
         self.segmenter = Segmenter(
-            threshold=max(0.008, float(cfg.vad_threshold) * 0.9),
-            silence_ms=cfg.vad_silence_ms,
-            min_ms=max(350, cfg.vad_min_ms - 100),
+            # 比以前更灵敏：麦克风音量偏小时，只有最响的字能过门限，
+            # 句子被切碎才是「听不清」的主因
+            threshold=max(0.0035, float(cfg.vad_threshold) * 0.6),
+            silence_ms=max(380, int(cfg.vad_silence_ms)),
+            min_ms=max(220, cfg.vad_min_ms - 150),
             max_s=min(12.0, cfg.vad_max_s),
+            preroll_ms=320,
         )
         self.status = "idle"
         self.note = ""
@@ -45,6 +50,7 @@ class SelfTalk:
         self.count = 0
         self.translated = 0
         self.last_text = ""
+        self.last_peak = 0.0
         self._paused = threading.Event()
 
     # ------------------------------------------------------------------
@@ -127,13 +133,18 @@ class SelfTalk:
 
             lang = str(getattr(self.cfg, "selftalk_language", "zh") or "").lower()
             self.on_status("recognizing", "正在识别…")
-            res = asr.transcribe(audio, language=None if lang in ("", "auto") else lang)
+            # strict=False：宁可多认一点，也不要一直「听不清」
+            res = asr.transcribe(audio, language=None if lang in ("", "auto") else lang,
+                                 strict=False)
+            peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if not res:
-                self.on_status("ready", "没听清，再说一次试试")
+                self.on_status("ready", f"没听清（电平 {peak:.3f}），再说一次试试")
                 continue
             text = (res.get("text") or "").strip()
             if len(text) < 2:
                 continue
+            self.last_peak = peak
+            self._dump_utterance(audio)
             src = res.get("lang") or "zh"
             if src not in ("zh", "en", "ja"):
                 src = "zh"
@@ -174,6 +185,23 @@ class SelfTalk:
         with lock:
             snapshot = dict(out)
         return snapshot.get("ja", ""), snapshot.get("en", "")
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _dump_utterance(audio: np.ndarray) -> None:
+        """把最近一句识别用的音频存下来，方便事后判断是「没声音」还是「听错」。"""
+        try:
+            import wave
+            path = project_root() / "logs" / "last_utterance.wav"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(data.tobytes())
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------
     @property
