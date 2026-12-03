@@ -105,6 +105,17 @@ class Config:
     openai_key: str = ""
     openai_model: str = "deepseek-chat"
 
+    # ---------- 大模型翻译（在线 API / 本地模型） ----------
+    llm_enabled: bool = False                     # 打开才走大模型，关掉就用下面的免费机翻
+    llm_preset: str = "deepseek"                  # 见 app/llm.py 的 PRESETS
+    llm_base: str = ""                            # 空 = 用预设的地址
+    llm_model: str = ""                           # 空 = 用预设的模型
+    llm_key: str = ""                             # 在线模型填 token；本地模型可留空
+    llm_first: bool = True                        # True=大模型优先，失败自动退回机翻
+    llm_timeout: float = 8.0                      # 单次请求超时（秒）
+    llm_temperature: float = 0.1                  # 翻译要稳，别发散
+    llm_max_tokens: int = 200                     # 短句够用，越小越快
+
     # ---------- 弹幕外观 ----------
     font_family: str = "Microsoft YaHei UI"
     display_mode: str = "box"                     # box=屏幕下方字幕框 / scroll=全屏滚动
@@ -158,6 +169,13 @@ class Config:
             except (OSError, json.JSONDecodeError):
                 raw = {}
             cfg.update(raw)
+        # 老版本的 openai_* 迁移到 llm_*（填过 key 的人不用重新配）
+        if not cfg.llm_base and not cfg.llm_model and (cfg.openai_key or "").strip():
+            cfg.llm_base = cfg.openai_base or ""
+            cfg.llm_model = cfg.openai_model or ""
+            cfg.llm_key = cfg.openai_key
+            cfg.llm_preset = "custom"
+            cfg.llm_enabled = True
         return cfg
 
     def update(self, raw: dict[str, Any]) -> None:

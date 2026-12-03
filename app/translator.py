@@ -262,43 +262,33 @@ class YoudaoProvider(Provider):
 
 
 class OpenAIProvider(Provider):
-    """任意 OpenAI 兼容接口（DeepSeek / 通义 / Ollama ...），需要填 key。"""
+    """大模型翻译：线上 API 或本地模型（都是 OpenAI 兼容接口）。
 
-    name = "openai"
-    label = "大模型翻译"
+    底层走 app.llm.LLMClient：连接复用、短提示词、只输出译文。
+    一次调用大约 0.3~1.5s，比机翻准，尤其是游戏黑话和整句语气。
+    """
 
-    SYSTEM = (
-        "你是《无畏契约/瓦罗兰特》(VALORANT) 的实时聊天翻译官。"
-        "把用户给的原话翻译成{target}，口语、简短、像玩家在游戏里打字。"
-        "使用玩家常用术语：mid=中路，rotate=转点，eco=经济局，rush=快攻，push=推进，"
-        "A/B site=A/B 点，spike=爆能器，flank=绕后，nice=漂亮。"
-        "只输出译文本身，不要解释、不要引号。"
-    )
-    TARGET_NAMES = {"zh-Hans": "简体中文", "ja": "日语", "en": "英语"}
+    name = "llm"
+    label = "大模型"
 
-    def __init__(self, base: str, key: str, model: str) -> None:
-        self.base = base.rstrip("/")
-        self.key = key
-        self.model = model
+    def __init__(self, base: str, key: str, model: str, timeout: float = 8.0,
+                 temperature: float = 0.1, max_tokens: int = 200) -> None:
+        from . import llm as llm_mod
+        self.client = llm_mod.LLMClient(base, key, model, timeout, temperature, max_tokens)
 
-    def translate(self, text: str, src: str, tgt: str, timeout: float = 15.0) -> str:
-        if not self.key:
-            raise RuntimeError("未配置大模型 key")
-        target_name = self.TARGET_NAMES.get(tgt, "简体中文")
-        body = json.dumps({
-            "model": self.model,
-            "temperature": 0.2,
-            "max_tokens": 200,
-            "messages": [
-                {"role": "system", "content": self.SYSTEM.format(target=target_name)},
-                {"role": "user", "content": f"[{src}] {text}"},
-            ],
-        }, ensure_ascii=False).encode("utf-8")
-        raw = _request(f"{self.base}/chat/completions", data=body, timeout=timeout,
-                       headers={"Authorization": f"Bearer {self.key}",
-                                "Content-Type": "application/json"})
-        data = json.loads(raw)
-        return (data["choices"][0]["message"]["content"] or "").strip().strip('"')
+    @property
+    def usage(self) -> dict:
+        return self.client.usage
+
+    def translate(self, text: str, src: str, tgt: str, timeout: float | None = None,
+                  **_: object) -> str:
+        from . import llm as llm_mod
+        # 用客户端自己的超时（大模型比机翻慢，别被 translate_timeout=5s 截断）
+        reply = self.client.chat(llm_mod.system_prompt(tgt, src), text, timeout=None)
+        return (reply.text or "").strip().strip('"“”')
+
+    def close(self) -> None:
+        self.client.close()
 
 
 # ----------------------------------------------------------------------
@@ -363,38 +353,75 @@ class Translator:
         self._bad_until: dict[str, float] = {}
         self._load_cache()
         self.providers: list[Provider] = []
+        self.llm_provider: OpenAIProvider | None = None
+        self.llm_settings = None
         self._build_providers()
         self.last_error = ""
 
     # ---------------- providers ----------------
     def _build_providers(self) -> None:
+        """免费机翻 + 可选的大模型（本地 / 在线）。
+
+        大模型配好之后按 llm_first 决定排在机翻前面还是后面：
+        排前面 = 质量优先（失败自动退回机翻）；排后面 = 机翻优先，大模型兜底。
+        """
+        from . import llm as llm_mod
+
         table = {
             "youdao": YoudaoProvider,
             "bing": BingProvider,
             "google": GoogleProvider,
             "mymemory": MyMemoryProvider,
         }
-        order = list(self.cfg.provider_order) or ["youdao", "bing", "mymemory"]
-        if self.cfg.openai_key and "openai" not in order:
-            order.insert(0, "openai")
-        for name in order:
-            if name == "openai":
-                self.providers.append(OpenAIProvider(self.cfg.openai_base,
-                                                     self.cfg.openai_key,
-                                                     self.cfg.openai_model))
-            elif name in table:
-                self.providers.append(table[name]())
+        order = [n for n in (list(self.cfg.provider_order) or
+                             ["youdao", "bing", "mymemory"])
+                 if n not in ("openai", "llm")]
+        self.providers = [table[name]() for name in order if name in table]
+
+        settings = llm_mod.effective(self.cfg)
+        self.llm_settings = settings
+        if settings.enabled and settings.base and settings.model:
+            provider = OpenAIProvider(settings.base, settings.key, settings.model,
+                                      settings.timeout, settings.temperature,
+                                      settings.max_tokens)
+            self.llm_provider = provider
+            if settings.first:
+                self.providers.insert(0, provider)
+            else:
+                self.providers.append(provider)
+
+    # ---------------- 大模型用量 ----------------
+    @property
+    def llm_usage(self) -> dict:
+        provider = self.llm_provider
+        if provider is None:
+            return {"calls": 0, "prompt": 0, "completion": 0}
+        return dict(provider.usage)
+
+    @property
+    def llm_label(self) -> str:
+        settings = self.llm_settings
+        return settings.describe() if settings is not None else "未启用"
 
     def warmup(self, timeout: float = 5.0) -> list[tuple[str, bool, str]]:
-        """启动时探测各源可用性，返回 [(名称, 是否可用, 信息)]。"""
+        """启动时探测各源可用性，返回 [(名称, 是否可用, 信息)]。
+
+        大模型不在这里试：一来要花 token，二来第一次真实翻译就能验证，
+        失败时 translate() 会自动退回机翻。
+        """
         results: list[tuple[str, bool, str]] = []
         for p in self.providers:
+            if p is self.llm_provider:
+                results.append((p.label or p.name, True, "已配置（首次翻译时验证）"))
+                continue
             t0 = time.time()
             try:
                 out = p.translate("good luck", "en", self.cfg.target_lang, timeout=min(timeout, 4.0))  # type: ignore[call-arg]
-                results.append((p.name, bool(out), f"{out} · {int((time.time()-t0)*1000)}ms"))
+                results.append((p.label or p.name, bool(out),
+                                f"{out} · {int((time.time()-t0)*1000)}ms"))
             except Exception as exc:  # noqa: BLE001
-                results.append((p.name, False, f"{type(exc).__name__}: {exc}"[:80]))
+                results.append((p.label or p.name, False,
+                                f"{type(exc).__name__}: {exc}"[:80]))
                 self._bad_until[p.name] = time.time() + 30
         return results
 
@@ -462,7 +489,7 @@ class Translator:
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
-                self._bad_until[p.name] = now + 45
+                self._bad_until[p.name] = now + (20 if p is self.llm_provider else 45)
                 self.last_error = f"{p.name}: {exc}"
         # 全部失败：网络问题时也不要吞掉消息
         if last_exc is not None:
@@ -506,6 +533,6 @@ class Translator:
                     self._store(key, out)
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
-                self._bad_until[p.name] = now + 45
+                self._bad_until[p.name] = now + (20 if p is self.llm_provider else 45)
                 self.last_error = f"{p.name}: {exc}"
         return Translation(text, "未翻译", src)

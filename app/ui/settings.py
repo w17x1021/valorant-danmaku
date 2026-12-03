@@ -57,22 +57,15 @@ class SettingsDialog(RoundedWindow):
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
 
         r = 1
-        self._row(frm, r, "大模型密钥")
-        self.key_var = tk.StringVar(value=self.cfg.openai_key)
-        ttk.Entry(frm, textvariable=self.key_var, width=38, show="*").grid(
-            row=r, column=1, sticky="ew", pady=4)
-        r += 1
-
-        self._row(frm, r, "接口地址")
-        self.base_var = tk.StringVar(value=self.cfg.openai_base)
-        ttk.Entry(frm, textvariable=self.base_var, width=38).grid(
-            row=r, column=1, sticky="ew", pady=4)
-        r += 1
-
-        self._row(frm, r, "模型名")
-        self.model_var = tk.StringVar(value=self.cfg.openai_model)
-        ttk.Entry(frm, textvariable=self.model_var, width=24).grid(
-            row=r, column=1, sticky="w", pady=4)
+        self._row(frm, r, "翻译引擎")
+        engine = tk.Frame(frm, bg=CARD)
+        engine.grid(row=r, column=1, sticky="ew", pady=4)
+        self.engine_lbl = label(engine, "", size=8, color=TEXT_DIM, bg=CARD,
+                                wraplength=250, justify="left")
+        self.engine_lbl.pack(side="left", fill="x", expand=True)
+        RoundButton(engine, "配置…", command=self._open_engine, width=72, height=26,
+                    kind="ghost", bg=CARD, font_size=8).pack(side="right")
+        self._engine_text()
         r += 1
 
         tk.Frame(frm, bg=BORDER, height=1).grid(row=r, column=0, columnspan=2,
@@ -193,17 +186,29 @@ class SettingsDialog(RoundedWindow):
         frm.columnconfigure(1, weight=1)
 
     # ------------------------------------------------------------------
+    def _engine_text(self) -> None:
+        try:
+            from .. import llm
+            self.engine_lbl.configure(text=llm.effective(self.cfg).describe())
+        except Exception:  # noqa: BLE001
+            self.engine_lbl.configure(text="未启用（用免费机翻）")
+
+    def _open_engine(self) -> None:
+        try:
+            self.app.open_llm_settings()
+        except Exception as exc:  # noqa: BLE001
+            from tkinter import messagebox
+            messagebox.showwarning("打不开", str(exc), parent=self)
+
+    # ------------------------------------------------------------------
     def _save(self) -> None:
         cfg = self.cfg
         old_device, old_model, old_mic = cfg.voice_device, cfg.asr_model, cfg.mic_device
         old_mode = getattr(cfg, "display_mode", "box")
 
-        cfg.openai_key = self.key_var.get().strip()
         chosen = self._providers.get(self.provider_var.get(), "youdao")
         rest = [p for p in cfg.provider_order if p != chosen]
         cfg.provider_order = [chosen] + rest
-        cfg.openai_base = self.base_var.get().strip() or cfg.openai_base
-        cfg.openai_model = self.model_var.get().strip() or cfg.openai_model
         dev = self.device_var.get().strip()
         cfg.voice_device = None if dev == DEFAULT_DEVICE else dev
         mic = self.mic_var.get().strip()

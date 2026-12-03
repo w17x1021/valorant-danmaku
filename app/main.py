@@ -654,6 +654,18 @@ class App:
             pass
         self._downloads_win = DownloadsWindow(self.panel, self)
 
+    def open_llm_settings(self) -> None:
+        """翻译引擎：本地模型 / 在线模型（OpenAI 兼容接口 + token）。"""
+        from .ui.llm_settings import LLMSettingsWindow
+        try:
+            win = getattr(self, "_llm_win", None)
+            if win is not None and win.winfo_exists():
+                win.lift()
+                return
+        except tk.TclError:
+            pass
+        self._llm_win = LLMSettingsWindow(self.panel, self)
+
     def open_settings(self) -> None:
         SettingsDialog(self.panel, self)
 

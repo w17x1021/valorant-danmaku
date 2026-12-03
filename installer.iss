@@ -3,7 +3,7 @@
 
 #define AppName "瓦罗兰特翻译助手"
 #define AppNameEn "ValorantDanmaku"
-#define AppVer "1.0"
+#define AppVer "1.1"
 #define AppExe "ValorantDanmaku.exe"
 
 [Setup]

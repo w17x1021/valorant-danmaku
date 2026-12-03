@@ -53,6 +53,7 @@ $cliArgs = @(
     "--add-data", "$root\assets;assets",
     "--add-data", "$root\app\ocr\ocr_worker.ps1;app\ocr",
     "--hidden-import", "paddlex",
+    "--collect-submodules", "app",
     "--exclude-module", "pytest",
     "--exclude-module", "matplotlib",
     "--exclude-module", "IPython",

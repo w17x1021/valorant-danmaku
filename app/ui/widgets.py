@@ -43,6 +43,11 @@ def _draw_glyph(c: tk.Canvas, glyph: str, cx: float, cy: float, color: str,
         c.create_arc(cx - 8 * k, cy - 8 * k, cx + 8 * k, cy + 8 * k, start=40,
                      extent=280, style="arc", outline=color, width=max(1, int(1.6 * k)))
         c.create_line(cx, cy - 10 * k, cx, cy - 1 * k, fill=color, width=max(1, int(1.6 * k)))
+    elif glyph == "bolt":
+        pts = [cx + 1 * k, cy - 10 * k, cx + 7 * k, cy - 10 * k, cx + 2 * k, cy - 1 * k,
+               cx + 7 * k, cy - 1 * k, cx - 2 * k, cy + 10 * k, cx + 1 * k, cy + 1 * k,
+               cx - 4 * k, cy + 1 * k]
+        c.create_polygon(pts, fill="", outline=color, width=max(1, int(1.4 * k)))
     elif glyph == "close":
         c.create_line(cx - 6 * k, cy - 6 * k, cx + 6 * k, cy + 6 * k, fill=color,
                       width=max(1, int(1.6 * k)))

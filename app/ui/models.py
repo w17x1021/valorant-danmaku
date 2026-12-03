@@ -1,6 +1,8 @@
 """模型管理窗口：语音包（识别模型）与语言包（OCR）的选用、下载、导入。"""
 from __future__ import annotations
 
+import contextlib
+import os
 import subprocess
 import tkinter as tk
 from pathlib import Path
@@ -240,14 +242,50 @@ class ModelManager(RoundedWindow):
         self.status.configure(text="已取消导入的模型")
         self._refresh()
 
+    # ------------------------------------------------------------------
+    @contextlib.contextmanager
+    def _dialog_ctx(self):
+        """开原生对话框前先取消置顶。
+
+        模型窗口是无边框 + 始终置顶的（overrideredirect + topmost），
+        直接弹 askdirectory / messagebox 时对话框会被压在它下面，
+        看上去就是「点了没反应 / 卡死」。这里临时关掉置顶，结束后再恢复。
+        """
+        windows = [self]
+        if isinstance(self.master, tk.Toplevel):
+            windows.append(self.master)
+        saved: list[tuple[tk.Misc, bool]] = []
+        for win in windows:
+            try:
+                saved.append((win, bool(win.attributes("-topmost"))))
+                win.attributes("-topmost", False)
+            except tk.TclError:
+                pass
+        try:
+            yield
+        finally:
+            for win, flag in saved:
+                try:
+                    win.attributes("-topmost", flag)
+                except tk.TclError:
+                    pass
+            try:
+                self.lift()
+                self.focus_force()
+            except tk.TclError:
+                pass
+
     def _import_voice(self) -> None:
-        path = filedialog.askdirectory(title="选择 faster-whisper 模型文件夹", parent=self)
+        with self._dialog_ctx():
+            path = filedialog.askdirectory(title="选择 faster-whisper 模型文件夹",
+                                           parent=self, mustexist=True)
         if not path:
             return
         try:
             ml.import_folder(path, self.cfg)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("导入失败", str(exc), parent=self)
+            with self._dialog_ctx():
+                messagebox.showerror("导入失败", str(exc), parent=self)
             return
         self.cfg.save()
         self.app.restart_voice()
@@ -255,8 +293,9 @@ class ModelManager(RoundedWindow):
         self._refresh()
 
     def _import_ocr(self) -> None:
-        path = filedialog.askdirectory(title="选择 paddlex 缓存目录（含 official_models）",
-                                       parent=self)
+        with self._dialog_ctx():
+            path = filedialog.askdirectory(title="选择 paddlex 缓存目录（含 official_models）",
+                                           parent=self, mustexist=True)
         if not path:
             return
         self.cfg.ocr_model_dir = path
@@ -280,8 +319,13 @@ class ModelManager(RoundedWindow):
         for name in ("安装日语识别-离线.bat", "安装日语识别.bat"):
             bat = project_root() / name
             if bat.exists():
-                subprocess.Popen(f'start "" "{bat}"', shell=True,
-                                 cwd=str(project_root()))
+                # 不用 subprocess+shell=True：窗口化进程里会多起一个 cmd.exe，
+                # 个别机器上会卡住；startfile 直接走系统关联
+                try:
+                    os.startfile(str(bat))
+                except OSError as exc:
+                    self.status.configure(text=f"打开安装脚本失败：{exc}")
+                    return
                 self.status.configure(
                     text=f"缺 PaddleOCR 依赖，已打开「{name}」；装完回来再点一次")
                 return
@@ -332,6 +376,18 @@ class ModelManager(RoundedWindow):
         self.after(700, tick)
 
     def _open_folder(self) -> None:
+        """在资源管理器里打开模型目录。
+
+        原来用 subprocess.Popen("explorer ...", shell=True)：窗口化进程里
+        会多起一个 cmd.exe，部分机器上直接卡住；os.startfile 是系统原生关联。
+        """
         path = ml.models_dir(self.cfg)
-        path.mkdir(parents=True, exist_ok=True)
-        subprocess.Popen(f'explorer "{path}"', shell=True)
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        try:
+            os.startfile(str(path))
+        except OSError:
+            # 没关联到资源管理器时，退回直接调 explorer.exe
+            subprocess.Popen(["explorer", str(path)], close_fds=True)
