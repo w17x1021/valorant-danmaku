@@ -35,6 +35,35 @@ UI_NOISE = {
     "系统", "回合", "聊天", "玩家", "已屏蔽", "屏蔽",
 }
 
+# 程序自己面板/窗口上的文字，OCR 会读到然后误当成聊天内容。
+# 注意：这里只拦「几乎必然是 UI」的模式，不误伤正常的游戏聊天。
+_APP_UI_PATTERNS = [
+    r"F[0-9]{1,2}\s*[开/关／]",
+    r"识别完.{0,4}复制",
+    r"字幕提供|字幕.{0,2}供|字.{1,2}提供",
+    r"面板|弹幕|设置|模型管理|下载队列",
+    r"我说的话",
+    r"翻译.{0,4}引擎",
+    r"点击|选中|开始下载|取消下载",
+    r"重新框选|截图选|恢复推荐",
+    r"本地运行|正在加载|未安装|已就绪",
+    r"环境检测|导入语音包|导入语言包",
+    r"测试弹幕|测试麦克风|重新连接",
+    r"等待队友|准备就绪|已翻译|已复制",
+    r"语音.{0,2}识别中|语音.{0,2}已关闭",
+    r"OCR.{0,3}运行|OCR.{0,3}暂停",
+    r"Ctrl\+V|Ctrl\+C|F6|F7|F8|F9|F10",
+]
+_APP_UI_RE = [re.compile(p) for p in _APP_UI_PATTERNS]
+
+
+def looks_like_app_ui(text: str) -> bool:
+    """OCR 读到的程序自己界面文字，不是游戏聊天。"""
+    for pat in _APP_UI_RE:
+        if pat.search(text):
+            return True
+    return False
+
 
 @dataclass
 class ChatEvent:
@@ -122,7 +151,9 @@ def looks_like_noise(text: str) -> bool:
 def plausible_chat(speaker: str, text: str) -> bool:
     """没识别出说话人时，只有"像一句话"的才要，避免把桌面图标/HUD 文字当成聊天。"""
     if speaker:
-        return True
+        return not looks_like_app_ui(text)
+    if looks_like_app_ui(text):
+        return False
     words = len(re.findall(r"[A-Za-z]{2,}", text))
     cjk = len(HAN_RE.findall(text)) + len(KANA_RE.findall(text))
     return cjk >= 4 or words >= 3
@@ -131,7 +162,7 @@ def plausible_chat(speaker: str, text: str) -> bool:
 def parse_line(text: str) -> tuple[str, str] | None:
     """拆出 (说话人, 内容)。"""
     text = normalize(text)
-    if not text or looks_like_noise(text):
+    if not text or looks_like_noise(text) or looks_like_app_ui(text):
         return None
     core = re.sub(r"^[\W_]+|[\W_]+$", "", text)
     if len(core) < 2 or core.lower() in UI_NOISE:

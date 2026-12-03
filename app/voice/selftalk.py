@@ -36,13 +36,14 @@ class SelfTalk:
         self._segs: queue.Queue = queue.Queue(maxsize=16)
         self.capture: MicCapture | None = None
         self.segmenter = Segmenter(
-            # 比以前更灵敏：麦克风音量偏小时，只有最响的字能过门限，
-            # 句子被切碎才是「听不清」的主因
+            # 「我说的话」是一整句中文，要比队友语音更耐心：
+            # 停顿 700ms 才算说完（避免一句话被切成几段只认出半截），
+            # 最少 380ms 才算一句话（过滤咳嗽/敲键盘）
             threshold=max(0.0035, float(cfg.vad_threshold) * 0.6),
-            silence_ms=max(380, int(cfg.vad_silence_ms)),
-            min_ms=max(220, cfg.vad_min_ms - 150),
+            silence_ms=700,
+            min_ms=380,
             max_s=min(12.0, cfg.vad_max_s),
-            preroll_ms=320,
+            preroll_ms=400,
         )
         self.status = "idle"
         self.note = ""
@@ -133,9 +134,10 @@ class SelfTalk:
 
             lang = str(getattr(self.cfg, "selftalk_language", "zh") or "").lower()
             self.on_status("recognizing", "正在识别…")
-            # strict=False：宁可多认一点，也不要一直「听不清」
+            # strict=True：宁可回「没听清」，也不能编一句不是你说的话
+            # （宽松模式下 Whisper 会把噪音/半截音频编成中文，实测编出过「字幕提供」）
             res = asr.transcribe(audio, language=None if lang in ("", "auto") else lang,
-                                 strict=False)
+                                 strict=True)
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if not res:
                 self.on_status("ready", f"没听清（电平 {peak:.3f}），再说一次试试")

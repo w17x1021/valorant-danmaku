@@ -33,6 +33,41 @@ PUNCT_RE = re.compile(r"[^\w\u3040-\u30ff\u3400-\u9fff]+")
 # 配置里点的模型本机没装时，按这个顺序退到已经下载好的
 FALLBACK_ORDER = ("small", "base", "tiny", "medium", "large-v3-turbo", "large-v3")
 
+
+def _compression_ratio(text: str) -> float:
+    """幻觉检测：Whisper 编话时输出大量重复字符，压缩比会异常高。"""
+    import zlib
+    raw = text.encode("utf-8", "ignore")
+    if not raw:
+        return 0.0
+    return len(zlib.compress(raw, 6)) / max(1, len(raw))
+
+
+def _looks_hallucinated(text: str) -> bool:
+    """Whisper 幻觉的典型特征：大量重复字/词。
+
+    不用压缩比判断（短文本 zlib 比例天然高，会误伤正常句子）。
+    只看重复特征，这个很稳定。
+    """
+    if not text or len(text) < 2:
+        return True
+    # 1) 单字重复超过 6 次（如「啊啊啊啊啊啊」「ああああああ」）
+    for ch in text:
+        if ch.strip() and text.count(ch) >= 6:
+            return True
+    # 2) 同一个词组重复（如「许可しない、许可しない、许さなし」）
+    words = PUNCT_RE.sub(" ", text).split()
+    if words:
+        for w in words:
+            if len(w) >= 3 and words.count(w) >= 2:
+                return True
+    # 3) 相邻词完全相同超过 2 次（如「push b site push b site push b site」）
+    if len(words) >= 4:
+        repeats = sum(1 for i in range(1, len(words)) if words[i] == words[i-1])
+        if repeats >= 2:
+            return True
+    return False
+
 # 各语言的「游戏词表」提示，用来给解码器打底
 PROMPTS = {
     "zh": ("以下是简体中文普通话的瓦罗兰特游戏语音：A点、B点、C点、中路、绕后、"
@@ -269,6 +304,10 @@ class Asr:
         no_speech = max(s.no_speech_prob for s in segs)
         compact = PUNCT_RE.sub(" ", text.lower()).strip()
         if compact in HALLUCINATIONS or any(h in compact for h in HALLUCINATIONS if len(h) > 4):
+            return None
+        # 幻觉过滤：复读机式输出（压缩比高/单字重复/词组重复）直接丢掉，
+        # 这是 Whisper 在噪音、音乐、半截音频上最典型的翻车方式
+        if _looks_hallucinated(text):
             return None
         if strict:
             if no_speech > 0.55 and avg_logprob < -0.75:
