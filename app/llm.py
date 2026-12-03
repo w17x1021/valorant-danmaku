@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .config import Config
 
@@ -37,12 +37,17 @@ class Preset:
     model: str
     needs_key: bool
     hint: str = ""
+    extra: dict | None = None   # 额外请求体字段（例如关掉思考，见火山方舟）
 
 
 PRESETS: list[Preset] = [
     Preset("deepseek", "DeepSeek（国内直连，便宜）", "online",
            "https://api.deepseek.com/v1", "deepseek-chat", True,
            "充 10 块能用很久；延迟约 0.5~1.2s"),
+    Preset("ark", "火山方舟 Ark（豆包 / DeepSeek，国内直连）", "online",
+           "https://ark.cn-beijing.volces.com/api/v3", "deepseek-v4-1-flash-260910", True,
+           "token 以 ark- 开头；模型要先在方舟控制台开通。已默认关掉思考（1.3s→0.7s）",
+           {"thinking": {"type": "disabled"}}),
     Preset("siliconflow", "硅基流动 SiliconFlow（有免费额度）", "online",
            "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", True,
            "国内直连，小模型够快"),
@@ -119,6 +124,7 @@ class Settings:
     timeout: float
     temperature: float
     max_tokens: int
+    extra: dict = field(default_factory=dict)
 
     @property
     def kind(self) -> str:
@@ -149,6 +155,7 @@ def effective(cfg: Config) -> Settings:
         timeout=max(1.0, float(getattr(cfg, "llm_timeout", 8.0) or 8.0)),
         temperature=max(0.0, min(1.0, float(getattr(cfg, "llm_temperature", 0.1) or 0.0))),
         max_tokens=max(32, min(1024, int(getattr(cfg, "llm_max_tokens", 200) or 200))),
+        extra=dict(preset.extra or {}),
     )
 
 
@@ -190,20 +197,32 @@ def _friendly_error(status: int, body: str) -> str:
 
 
 class LLMClient:
-    """OpenAI 兼容的 chat 客户端，带连接复用与 token 统计。"""
+    """OpenAI 兼容的 chat 客户端：连接池 + token 统计。
+
+    为什么是「池」而不是一条连接：实时场景会同时有多个翻译（队友聊天多个
+    说话人、我说的话要同时出日/英两句）。http.client 的连接不是线程安全的，
+    两个线程共用一条会互相打断（表现是服务端 ConnectionAborted / 客户端
+    偶尔空回复）。这里用信号量限流的空闲连接池：每条连接同一时刻只给一个
+    线程，用完放回。
+    """
+
+    MAX_CONNS = 4
 
     def __init__(self, base: str, key: str = "", model: str = "",
                  timeout: float = 8.0, temperature: float = 0.1,
-                 max_tokens: int = 200) -> None:
+                 max_tokens: int = 200, extra: dict | None = None) -> None:
         self.base = normalize_base(base)
         self.key = key
         self.model = model
         self.timeout = timeout
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.extra = dict(extra or {})
         self._lock = threading.Lock()
-        self._conns: dict[tuple[str, str, int], http.client.HTTPConnection] = {}
-        self.usage = {"calls": 0, "prompt": 0, "completion": 0}
+        self._free: list[http.client.HTTPConnection] = []
+        self._sem = threading.Semaphore(self.MAX_CONNS)
+        self.usage = {"calls": 0, "prompt": 0, "completion": 0,
+                      "last_error": ""}
 
     # ------------------------------------------------------------------
     def _parts(self) -> tuple[str, str, int, str]:
@@ -214,26 +233,44 @@ class LLMClient:
         prefix = parsed.path.rstrip("/")
         return scheme, host, port, prefix
 
-    def _conn(self) -> tuple[http.client.HTTPConnection, str]:
-        scheme, host, port, prefix = self._parts()
-        key = (scheme, host, port)
+    def _new_conn(self) -> http.client.HTTPConnection:
+        scheme, host, port, _prefix = self._parts()
+        cls = (http.client.HTTPSConnection if scheme == "https"
+               else http.client.HTTPConnection)
+        return cls(host, port, timeout=self.timeout)
+
+    def _acquire(self) -> http.client.HTTPConnection:
+        self._sem.acquire()
         with self._lock:
-            conn = self._conns.get(key)
-            if conn is None:
-                cls = (http.client.HTTPSConnection if scheme == "https"
-                       else http.client.HTTPConnection)
-                conn = cls(host, port, timeout=self.timeout)
-                self._conns[key] = conn
-        return conn, prefix
+            if self._free:
+                return self._free.pop()
+        try:
+            return self._new_conn()
+        except Exception:
+            self._sem.release()
+            raise
+
+    def _release(self, conn: http.client.HTTPConnection) -> None:
+        with self._lock:
+            if len(self._free) < self.MAX_CONNS:
+                self._free.append(conn)
+                self._sem.release()
+                return
+        self._hard_close(conn)
+        self._sem.release()
+
+    @staticmethod
+    def _hard_close(conn: http.client.HTTPConnection) -> None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _drop(self) -> None:
         with self._lock:
-            for conn in self._conns.values():
-                try:
-                    conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
-            self._conns.clear()
+            free, self._free = self._free, []
+        for conn in free:
+            self._hard_close(conn)
 
     def close(self) -> None:
         self._drop()
@@ -267,11 +304,23 @@ class LLMClient:
                 {"role": "user", "content": user},
             ],
         }
+        if self.extra:
+            payload.update(self.extra)
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         path = self._path("/chat/completions")
         t0 = time.time()
         raw, status = self._post(path, body, timeout)
-        data = self._decode(raw, status)
+        try:
+            data = self._decode(raw, status)
+        except LLMError:
+            # 有些模型不认 thinking 之类的额外字段（400）：去掉它们再试一次
+            if not (self.extra and status == 400):
+                raise
+            for k in self.extra:
+                payload.pop(k, None)
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            raw, status = self._post(path, body, timeout)
+            data = self._decode(raw, status)
         latency = time.time() - t0
         try:
             choice = (data.get("choices") or [{}])[0]
@@ -299,10 +348,11 @@ class LLMClient:
 
     def _post(self, path: str, body: bytes,
               timeout: float | None) -> tuple[bytes, int]:
-        """发 POST；连接被服务端关掉（keep-alive 超时）时自动重连一次。"""
+        """发 POST；连接被服务端关掉（keep-alive 超时）时换一条重试一次。"""
         last: Exception | None = None
         for attempt in (0, 1):
-            conn, _ = self._conn()
+            conn = self._acquire()
+            healthy = False
             try:
                 conn.timeout = timeout or self.timeout
                 conn.request("POST", path, body=body, headers=self._headers())
@@ -310,18 +360,24 @@ class LLMClient:
                 raw = resp.read()
                 if (resp.getheader("Content-Encoding") or "").lower() == "gzip":
                     raw = gzip.decompress(raw)
+                healthy = True
                 return raw, resp.status
             except (http.client.RemoteDisconnected, http.client.CannotSendRequest,
                     ConnectionResetError, BrokenPipeError, ConnectionAbortedError) as exc:
                 last = exc
-                self._drop()
                 continue
             except Exception as exc:  # noqa: BLE001
                 last = exc
-                self._drop()
                 break
+            finally:
+                if healthy:
+                    self._release(conn)
+                else:
+                    self._hard_close(conn)
+                    self._sem.release()
         if isinstance(last, (TimeoutError,)):
             raise LLMError("请求超时（模型太慢或地址不通）")
+        self.usage["last_error"] = f"{type(last).__name__}: {last}"[:160]
         raise LLMError(f"{type(last).__name__}: {last}")
 
     @staticmethod
@@ -372,7 +428,8 @@ class Reply:
 # ----------------------------------------------------------------------
 def client_from(cfg: Config) -> LLMClient:
     s = effective(cfg)
-    return LLMClient(s.base, s.key, s.model, s.timeout, s.temperature, s.max_tokens)
+    return LLMClient(s.base, s.key, s.model, s.timeout, s.temperature, s.max_tokens,
+                     s.extra)
 
 
 def test_connection(cfg: Config, text: str = SAMPLE) -> tuple[bool, str]:
@@ -384,7 +441,8 @@ def test_connection(cfg: Config, text: str = SAMPLE) -> tuple[bool, str]:
         return False, "没填模型名"
     if s.preset.needs_key and not s.key:
         return False, "这个服务要填 API token"
-    client = LLMClient(s.base, s.key, s.model, s.timeout, s.temperature, s.max_tokens)
+    client = LLMClient(s.base, s.key, s.model, s.timeout, s.temperature, s.max_tokens,
+                       s.extra)
     try:
         reply = client.chat(system_prompt("zh-Hans"), text)
     except Exception as exc:  # noqa: BLE001

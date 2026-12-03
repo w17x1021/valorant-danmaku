@@ -36,7 +36,7 @@ $work = Join-Path $OutDir "work"
 $collectAll = @(
     "paddlex", "paddle", "cv2",
     "ctranslate2", "faster_whisper", "tokenizers",
-    "soundcard", "av", "onnxruntime",
+    "soundcard", "sounddevice", "av", "onnxruntime",
     "huggingface_hub"
 )
 

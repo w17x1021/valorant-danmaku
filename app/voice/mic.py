@@ -1,46 +1,29 @@
-"""麦克风采集（我用来说话的那一路），和环回采集分开。"""
+"""麦克风采集（我用来说话的那一路），和环回采集分开。
+
+V1.1：改用 audio_backend（sounddevice 优先）。原来直接用 soundcard，
+在不支持 WAVE_FORMAT_EXTENSIBLE 的设备上会抛裸 AssertionError，
+表现为「麦克风完全没反应」。
+"""
 from __future__ import annotations
 
 import queue
 import threading
 import time
-import warnings
 
 import numpy as np
-import soundcard as sc
 
-warnings.filterwarnings("ignore", module="soundcard")
+from .audio_backend import Recorder, rms
 
 TARGET_RATE = 16000
 BLOCK_SECONDS = 0.1
 
 
 def list_microphones() -> list[str]:
+    from .audio_backend import list_input_names
     try:
-        return [str(m.name) for m in sc.all_microphones(include_loopback=False)]
+        return list_input_names()
     except Exception:  # noqa: BLE001
         return []
-
-
-def _resolve_mic(name: str | None):
-    if name:
-        try:
-            return sc.get_microphone(id=str(name), include_loopback=False)
-        except Exception:  # noqa: BLE001
-            pass
-    return sc.default_microphone()
-
-
-def _decimate(x: np.ndarray, src: int, dst: int) -> np.ndarray:
-    if src == dst:
-        return x.astype(np.float32, copy=False)
-    factor = max(1, int(round(src / dst)))
-    if factor == 1:
-        return x.astype(np.float32, copy=False)
-    pad = (-len(x)) % factor
-    if pad:
-        x = np.concatenate([x, np.zeros(pad, dtype=np.float32)])
-    return x.reshape(-1, factor).mean(axis=1).astype(np.float32)
 
 
 class MicCapture(threading.Thread):
@@ -52,28 +35,56 @@ class MicCapture(threading.Thread):
         self.status = "starting"
         self.error = ""
         self.level = 0.0
+        self.peak = 0.0
         self.device = ""
+        self.backend = ""
+        self.samplerate = 0
+        self.blocks = 0
         self._paused = threading.Event()
 
     def pause(self, flag: bool) -> None:
         self._paused.set() if flag else self._paused.clear()
 
+    # ------------------------------------------------------------------
     def run(self) -> None:
         while not self.stop.is_set():
+            rec = Recorder(getattr(self.cfg, "mic_device", None), BLOCK_SECONDS)
             try:
-                mic = _resolve_mic(getattr(self.cfg, "mic_device", None))
-                self.device = str(mic.name)
-                rate = 48000
-                with mic.recorder(samplerate=rate, channels=1) as rec:
-                    self.status = "running"
-                    while not self.stop.is_set():
-                        data = rec.record(numframes=int(rate * BLOCK_SECONDS))
-                        mono = np.asarray(data, dtype=np.float32).reshape(-1)
-                        self.level = float(np.sqrt(np.mean(mono ** 2))) if mono.size else 0.0
-                        if self._paused.is_set():
-                            continue
-                        self.out.put(_decimate(mono, rate, TARGET_RATE))
+                rec.open()
             except Exception as exc:  # noqa: BLE001
                 self.status = "error"
-                self.error = f"{type(exc).__name__}: {exc}"
+                self.error = f"{type(exc).__name__}: {exc}"[:200]
+                rec.close()
                 time.sleep(2.0)
+                continue
+
+            self.device = rec.name
+            self.backend = rec.backend
+            self.samplerate = rec.samplerate
+            self.status = "running"
+            self.error = ""
+            try:
+                while not self.stop.is_set():
+                    if self._paused.is_set():
+                        rec.skip(BLOCK_SECONDS)
+                        continue
+                    chunk = rec.read_block(BLOCK_SECONDS)
+                    self.blocks += 1
+                    self.level = rms(chunk)
+                    self.peak = float(np.max(np.abs(chunk))) if chunk.size else 0.0
+                    self.out.put(chunk)
+            except Exception as exc:  # noqa: BLE001
+                self.status = "error"
+                self.error = f"{type(exc).__name__}: {exc}"[:200]
+            finally:
+                rec.close()
+            if self.status == "error":
+                time.sleep(2.0)
+
+    # ------------------------------------------------------------------
+    def describe(self) -> str:
+        if self.status == "error":
+            return f"麦克风出错：{self.error[:90]}"
+        if self.status != "running":
+            return "麦克风启动中…"
+        return f"{self.device}（{self.backend} {self.samplerate}Hz）"

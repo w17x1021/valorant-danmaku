@@ -1,3 +1,4 @@
 faster-whisper>=1.0.3
 soundcard>=0.4.3
+sounddevice>=0.5.0
 numpy>=1.24

@@ -11,7 +11,7 @@ PLACEHOLDER = "对着麦克风说一句中文试试…"
 AUTO_OPTIONS = {"关闭": "off", "自动复制日语": "ja", "自动复制英语": "en"}
 AUTO_REVERSE = {v: k for k, v in AUTO_OPTIONS.items()}
 
-WIDTH, HEIGHT = 478, 408
+WIDTH, HEIGHT = 478, 476
 
 
 class SelfTalkPanel(RoundedWindow):
@@ -43,7 +43,23 @@ class SelfTalkPanel(RoundedWindow):
 
         self.status_var = tk.StringVar(value="麦克风启动中…")
         self.status_lbl = label(b, "麦克风启动中…", size=9, color=TEXT_DIM)
-        self.status_lbl.pack(anchor="w", pady=(10, 6), **pad)
+        self.status_lbl.pack(anchor="w", pady=(10, 2), **pad)
+
+        # 实时行：设备 / 音量条 / 是否静音，每秒刷新，方便一眼看出麦克风有没有在工作
+        self.live_var = tk.StringVar(value="")
+        self.live_lbl = label(b, "", size=8, color=TEXT_FAINT, bg=CARD, wraplength=430,
+                              justify="left")
+        self.live_lbl.configure(textvariable=self.live_var)
+        self.live_lbl.pack(anchor="w", pady=(0, 6), **pad)
+
+        tools = tk.Frame(b, bg=CARD)
+        tools.pack(anchor="w", pady=(0, 8), **pad)
+        RoundButton(tools, "测试麦克风", command=self.app.diagnose_mic, width=92,
+                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left")
+        RoundButton(tools, "重新连接", command=self.app.restart_selftalk, width=80,
+                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(6, 0))
+        RoundButton(tools, "声音设置", command=self.app.open_sound_settings, width=80,
+                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(6, 0))
 
         self.zh_lbl = self._block(b, "中文识别", TEXT_DIM)
         self.zh_lbl.pack_configure(pady=(0, 6))
@@ -107,6 +123,10 @@ class SelfTalkPanel(RoundedWindow):
     def set_status(self, text: str) -> None:
         self.status_var.set(text)
         self.status_lbl.configure(text=text)
+
+    def set_live(self, text: str) -> None:
+        """设备 + 音量条（每秒刷新）。"""
+        self.live_var.set(text)
 
     def update_result(self, res: dict) -> None:
         self.zh_lbl.configure(text=(res.get("zh") or PLACEHOLDER)[:80])

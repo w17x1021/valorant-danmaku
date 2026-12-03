@@ -272,9 +272,11 @@ class OpenAIProvider(Provider):
     label = "大模型"
 
     def __init__(self, base: str, key: str, model: str, timeout: float = 8.0,
-                 temperature: float = 0.1, max_tokens: int = 200) -> None:
+                 temperature: float = 0.1, max_tokens: int = 200,
+                 extra: dict | None = None) -> None:
         from . import llm as llm_mod
-        self.client = llm_mod.LLMClient(base, key, model, timeout, temperature, max_tokens)
+        self.client = llm_mod.LLMClient(base, key, model, timeout, temperature,
+                                        max_tokens, extra)
 
     @property
     def usage(self) -> dict:
@@ -383,7 +385,7 @@ class Translator:
         if settings.enabled and settings.base and settings.model:
             provider = OpenAIProvider(settings.base, settings.key, settings.model,
                                       settings.timeout, settings.temperature,
-                                      settings.max_tokens)
+                                      settings.max_tokens, settings.extra)
             self.llm_provider = provider
             if settings.first:
                 self.providers.insert(0, provider)
@@ -395,7 +397,7 @@ class Translator:
     def llm_usage(self) -> dict:
         provider = self.llm_provider
         if provider is None:
-            return {"calls": 0, "prompt": 0, "completion": 0}
+            return {"calls": 0, "prompt": 0, "completion": 0, "last_error": ""}
         return dict(provider.usage)
 
     @property
@@ -476,6 +478,7 @@ class Translator:
         for p in self.providers:
             if self._bad_until.get(p.name, 0) > now:
                 continue
+            is_llm = p is self.llm_provider
             try:
                 out = p.translate(text, src, self.cfg.target_lang,  # type: ignore[call-arg]
                                   timeout=self.cfg.translate_timeout)
@@ -483,14 +486,16 @@ class Translator:
                 if out:
                     if str(self.cfg.target_lang).startswith("zh"):
                         from .agents import names_to_zh
-                        from .game_terms import polish_zh
-                        out = polish_zh(names_to_zh(out))
+                        out = names_to_zh(out)
+                        if not is_llm:          # 大模型输出的句子别再过机翻后处理
+                            from .game_terms import polish_zh
+                            out = polish_zh(out)
                     self._store(key, out)
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
-                self._bad_until[p.name] = now + (20 if p is self.llm_provider else 45)
-                self.last_error = f"{p.name}: {exc}"
+                self._bad_until[p.name] = now + (20 if is_llm else 45)
+                self.last_error = f"{p.label or p.name}: {exc}"
         # 全部失败：网络问题时也不要吞掉消息
         if last_exc is not None:
             return Translation(text, "未翻译", src)
@@ -511,20 +516,25 @@ class Translator:
             return None
         if src == tgt:
             return Translation(text, "原文", src)
-        if src == "zh":
-            from .game_terms import normalize_zh
-            text = normalize_zh(text)
         key = f"{src}>{tgt}|{text.lower()}"
         with self._lock:
             hit = self._cache.get(key)
         if hit:
             return Translation(hit, "缓存", src)
+        plain = text
+        if src == "zh":
+            from .game_terms import normalize_zh
+            machine = normalize_zh(text)      # 机翻需要把「B点」写成 B site
+        else:
+            machine = text
         now = time.time()
         for p in self.providers:
             if self._bad_until.get(p.name, 0) > now:
                 continue
+            is_llm = p is self.llm_provider
+            payload = plain if is_llm else machine    # 大模型直接看中文原文更准
             try:
-                out = p.translate(text, src, tgt, timeout=self.cfg.translate_timeout)  # type: ignore[call-arg]
+                out = p.translate(payload, src, tgt, timeout=self.cfg.translate_timeout)  # type: ignore[call-arg]
                 out = clean_text(out)
                 if out:
                     if tgt == "ja":
@@ -533,6 +543,6 @@ class Translator:
                     self._store(key, out)
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
-                self._bad_until[p.name] = now + (20 if p is self.llm_provider else 45)
-                self.last_error = f"{p.name}: {exc}"
+                self._bad_until[p.name] = now + (20 if is_llm else 45)
+                self.last_error = f"{p.label or p.name}: {exc}"
         return Translation(text, "未翻译", src)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import queue
 import re
 import sys
@@ -256,15 +257,15 @@ class App:
             return
         self.selftalk_window = SelfTalkPanel(self.root, self)
         try:
-            self.selftalk = SelfTalk(self.cfg, self.translator,
+            # 传 getter 而不是实例：改了「引擎」之后要立刻走新翻译器
+            self.selftalk = SelfTalk(self.cfg, lambda: self.translator,
                                      on_result=self._on_self_result,
                                      on_status=self._self_status,
                                      asr=self._ensure_asr())
             self.selftalk.start()
-            self.selftalk_window.set_status("麦克风已启动，说中文试试")
         except Exception as exc:  # noqa: BLE001
             self.selftalk = None
-            self.selftalk_window.set_status(f"麦克风不可用：{exc}"[:60])
+            self.selftalk_window.set_status(f"麦克风不可用：{exc}"[:80])
 
     def toggle_selftalk(self) -> None:
         """F8：开/关「我说的话」窗口。"""
@@ -291,14 +292,57 @@ class App:
             self.selftalk.stop_all()
             self.selftalk = None
         try:
-            self.selftalk = SelfTalk(self.cfg, self.translator,
+            self.selftalk = SelfTalk(self.cfg, lambda: self.translator,
                                      on_result=self._on_self_result,
                                      on_status=self._self_status,
                                      asr=self._ensure_asr())
             self.selftalk.start()
             self.selftalk_window.set_status("麦克风已切换")
         except Exception as exc:  # noqa: BLE001
-            self.selftalk_window.set_status(f"麦克风不可用：{exc}"[:60])
+            self.selftalk_window.set_status(f"麦克风不可用：{exc}"[:80])
+
+    def diagnose_mic(self) -> None:
+        """录一小段麦克风，把设备和电平直接显示在「我说的话」窗口里。"""
+        if self.selftalk_window is None:
+            self.open_selftalk()
+        window = self.selftalk_window
+
+        def work() -> None:
+            from .voice.audio_backend import probe
+            info = probe(getattr(self.cfg, "mic_device", None), seconds=1.2)
+            self.ui_queue.put(lambda i=info: self._after_mic_probe(i))
+
+        threading.Thread(target=work, daemon=True, name="mic-probe").start()
+        if window is not None:
+            window.set_status("正在测试麦克风（1 秒）…")
+
+    def _after_mic_probe(self, info: dict) -> None:
+        window = self.selftalk_window
+        if window is None:
+            return
+        if not info.get("ok"):
+            window.set_status(f"麦克风打不开：{info.get('error', '')[:80]}")
+            return
+        if info.get("silent"):
+            window.set_status(
+                f"能录到音，但只有底噪（峰值 {info['peak']:.4f}）——"
+                f"检查麦克风是否被静音/离嘴太远。设备：{info['device'][:24]}")
+        else:
+            window.set_status(
+                f"麦克风正常：{info['device'][:24]} · {info['backend']} "
+                f"{info['samplerate']}Hz · 峰值 {info['peak']:.3f}")
+
+    def open_sound_settings(self) -> None:
+        """打开 Windows 声音设置，方便用户看输入设备和音量。"""
+        try:
+            import subprocess
+            subprocess.Popen(["cmd", "/c", "start", "", "ms-settings:sound"],
+                             close_fds=True)
+        except Exception:  # noqa: BLE001
+            try:
+                os.startfile("ms-settings:sound")       # noqa: F821
+            except Exception:  # noqa: BLE001
+                self.toast("打不开声音设置，手动打开：设置 → 系统 → 声音")
 
     def _on_self_result(self, res: dict) -> None:
         self.ui_queue.put(lambda r=dict(res): self._show_self(r))
@@ -481,7 +525,19 @@ class App:
                 self.panel.set_voice("语音：加载模型…")
             elif st == "idle":
                 self.panel.set_voice("语音：已关闭")
+        self._tick_selftalk()
         self.root.after(1000, self._tick_status)
+
+    def _tick_selftalk(self) -> None:
+        """每秒刷新「我说的话」的实时行：设备、音量、状态。"""
+        window = self.selftalk_window
+        talk = self.selftalk
+        if window is None or talk is None:
+            return
+        try:
+            window.set_live(talk.live_text())
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------
     def pick_region(self) -> None:

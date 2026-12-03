@@ -28,7 +28,6 @@ def _mic_devices() -> list[str]:
     except Exception:  # noqa: BLE001
         return [DEFAULT_DEVICE]
 
-
 class SettingsDialog(RoundedWindow):
     W, H = 470, 920
 

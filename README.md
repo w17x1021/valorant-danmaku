@@ -389,7 +389,7 @@ huggingface-cli download mobiuslabsgmbh/faster-whisper-large-v3-turbo `
 
 面板左边点 **「引擎」**：除了免费机翻，还能接一个大模型来做翻译，质量和黑话理解明显好于机翻。
 
-- **在线模型**：DeepSeek / 硅基流动 / 智谱 GLM / 月之暗面 / 通义千问 / OpenAI，填各自的 **API token** 即可
+- **在线模型**：DeepSeek / 火山方舟 Ark（豆包 / DeepSeek）/ 硅基流动 / 智谱 GLM / 月之暗面 / 通义千问 / OpenAI，填各自的 **API token** 即可
 - **本地模型**：Ollama / LM Studio / llama.cpp，地址默认 `127.0.0.1`，**不需要 token**，断网也能用
 - 两个方向都走它：队友英文/日文 → 中文字幕；你说的中文 → 日/英（「我说的话」窗口）
 - 失败会自动退回免费机翻，不会让字幕断流
@@ -405,6 +405,7 @@ huggingface-cli download mobiuslabsgmbh/faster-whisper-large-v3-turbo `
 | 复用 TCP/TLS 连接 | 省掉每次 100~300ms 握手 |
 | 提示词压到一句 + `max_tokens` 限 200 | 输出短，回来快 |
 | 短句命中内置术语表 | 这类不调模型，直接 0ms 出结果 |
+| 火山方舟预设默认关掉「思考」 | 实测 1.3s → 0.7s（模型不支持时自动去掉该参数重试） |
 | 失败冷却 20 秒 + 自动降级机翻 | 模型抽风不影响看字幕 |
 
 界面右下角会显示**本次运行的 token 用量**（输入 / 输出），按 token 计费的服务商可以直接对账。

@@ -288,9 +288,12 @@ class LLMSettingsWindow(RoundedWindow):
             prompt = int(usage.get("prompt") or 0)
             completion = int(usage.get("completion") or 0)
             total = prompt + completion
-            self.usage_lbl.configure(
-                text=(f"本次运行：{calls} 次调用 · {total} tokens"
-                      f"（输入 {prompt} / 输出 {completion}）"))
+            text = (f"本次运行：{calls} 次调用 · {total} tokens"
+                    f"（输入 {prompt} / 输出 {completion}）")
+            err = str(usage.get("last_error") or "")
+            if err:
+                text += f"  ·  上次失败：{err[:40]}"
+            self.usage_lbl.configure(text=text)
             self.after(2000, self._tick_usage)
         except tk.TclError:
             pass

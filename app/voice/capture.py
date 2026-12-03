@@ -13,6 +13,8 @@ import warnings
 import numpy as np
 import soundcard as sc
 
+from .audio_backend import downmix, resample, rms
+
 warnings.filterwarnings("ignore", module="soundcard")
 
 TARGET_RATE = 16000
@@ -38,15 +40,7 @@ def _resolve_device(device_name: str | None):
 
 
 def _decimate(x: np.ndarray, src: int, dst: int) -> np.ndarray:
-    if src == dst:
-        return x.astype(np.float32, copy=False)
-    factor = max(1, int(round(src / dst)))
-    if factor == 1:
-        return x.astype(np.float32, copy=False)
-    pad = (-len(x)) % factor
-    if pad:
-        x = np.concatenate([x, np.zeros(pad, dtype=np.float32)])
-    return x.reshape(-1, factor).mean(axis=1).astype(np.float32)
+    return resample(x, src, dst)
 
 
 class LoopbackCapture(threading.Thread):
@@ -81,8 +75,8 @@ class LoopbackCapture(threading.Thread):
                             rec.record(numframes=int(rate * 0.1))
                             continue
                         data = rec.record(numframes=int(rate * BLOCK_SECONDS))
-                        mono = np.asarray(data, dtype=np.float32).reshape(-1)
-                        self.level = float(np.sqrt(np.mean(mono ** 2))) if mono.size else 0.0
+                        mono = downmix(data)
+                        self.level = rms(mono)
                         self.out.put(_decimate(mono, rate, TARGET_RATE))
             except Exception as exc:  # noqa: BLE001
                 self.status = "error"
