@@ -51,6 +51,11 @@ def _looks_hallucinated(text: str) -> bool:
     """
     if not text or len(text) < 2:
         return True
+    # 0) 中文字幕/影视片头片尾的经典幻觉（Whisper 中文训练集的“口头禅”）
+    lowered = text.replace(" ", "").lower()
+    for phrase in HALLUCINATION_PHRASES:
+        if phrase.lower() in lowered:
+            return True
     # 1) 单字重复超过 6 次（如「啊啊啊啊啊啊」「ああああああ」）
     for ch in text:
         if ch.strip() and text.count(ch) >= 6:
@@ -67,6 +72,38 @@ def _looks_hallucinated(text: str) -> bool:
         if repeats >= 2:
             return True
     return False
+
+
+# Whisper 在“非人声”音频上最常编出来的句子（大多来自中文影视字幕训练语料）。
+# 实测：一段麦克风撞击声被识别成「字幕志愿者 杨茜茜」。
+HALLUCINATION_PHRASES = (
+    "字幕提供", "字幕志愿者", "字幕组", "中文字幕", "翻译:", "校对:",
+    "杨茜茜", "明镜与点点", "请不吝点赞", "点赞订阅", "订阅频道",
+    "转发打赏", "感谢观看", "感谢收看", "下期再见", "谢谢观看",
+)
+
+
+# ----------------------------------------------------------------------
+# 非人声检测：撞击、键盘、低频噪音不应该送去识别
+def zero_crossing_rate(audio: np.ndarray) -> float:
+    """过零率。人声一般 0.02~0.15；撞击/低频砰砰声 < 0.012。"""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size < 2:
+        return 0.0
+    return float(np.mean(np.abs(np.diff(np.sign(x))) > 0))
+
+
+def speech_like(audio: np.ndarray) -> tuple[bool, str]:
+    """粗判这段音频是不是人声，返回 (是否像人声, 原因)。"""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if x.size < 1600:                       # < 0.1s
+        return False, "太短"
+    duration = x.size / 16000
+    zcr = zero_crossing_rate(x)
+    if zcr < 0.012:
+        return False, f"不是人声（过零率 {zcr:.3f}，像撞击/低频噪音）"
+    return True, ""
+
 
 # 各语言的「游戏词表」提示，用来给解码器打底
 PROMPTS = {
@@ -146,6 +183,7 @@ class Asr:
         self._lock = threading.Lock()
         self._infer_lock = threading.Lock()
         self._last_lang = ""
+        self.last_reject = ""            # 上一次被丢掉的原因（给 UI 显示）
 
     # ------------------------------------------------------------------
     def _installed(self, name: str) -> Path | None:
@@ -268,10 +306,20 @@ class Asr:
 
         strict=True  ：给队友语音用（宁可漏，不要瞎编）
         strict=False ：给「我说的话」用（宁可多认，也不要一直「听不清」）
+
+        丢弃时会把原因写进 self.last_reject，UI 可以直接告诉用户为什么。
         """
         if not self.ensure_loaded():
+            self.last_reject = "语音模型未就绪"
             return None
-        audio = normalize_audio(audio)
+        raw = np.asarray(audio, dtype=np.float32).reshape(-1)
+        # 先判是不是人声：撞击声/键盘声/低频噪音直接丢掉，
+        # 否则 Whisper 会把它“翻译”成字幕组成员名单（实测「字幕志愿者 杨茜茜」）
+        ok, reason = speech_like(raw)
+        if not ok:
+            self.last_reject = reason
+            return None
+        audio = normalize_audio(raw)
         allow = {str(x).lower() for x in self.cfg.asr_languages}
         prompt = self._prompt_for(language)
         try:
@@ -292,34 +340,43 @@ class Asr:
                 segs = list(segments)
         except Exception as exc:  # noqa: BLE001
             self.error = f"{type(exc).__name__}: {exc}"
+            self.last_reject = f"识别异常：{exc}"
             return None
         if not segs:
+            self.last_reject = "没有识别出内容"
             return None
 
         lang = (info.language or "").lower()
         text = _clean(" ".join(s.text for s in segs))
         if not text:
+            self.last_reject = "识别结果为空"
             return None
         avg_logprob = sum(s.avg_logprob for s in segs) / len(segs)
         no_speech = max(s.no_speech_prob for s in segs)
         compact = PUNCT_RE.sub(" ", text.lower()).strip()
         if compact in HALLUCINATIONS or any(h in compact for h in HALLUCINATIONS if len(h) > 4):
+            self.last_reject = f"疑似幻听「{text[:12]}」"
             return None
-        # 幻觉过滤：复读机式输出（压缩比高/单字重复/词组重复）直接丢掉，
-        # 这是 Whisper 在噪音、音乐、半截音频上最典型的翻车方式
+        # 幻觉过滤：复读机式输出、字幕组口头禅
         if _looks_hallucinated(text):
+            self.last_reject = f"疑似幻觉「{text[:12]}」"
             return None
         if strict:
             if no_speech > 0.55 and avg_logprob < -0.75:
+                self.last_reject = f"置信度低（no_speech={no_speech:.2f}）"
                 return None
             if avg_logprob < -1.1:
+                self.last_reject = f"置信度低（logprob={avg_logprob:.2f}）"
                 return None
         if len(PUNCT_RE.sub("", text)) < 2:
+            self.last_reject = "内容太短"
             return None
         if allow and lang not in allow and info.language_probability > 0.55:
+            self.last_reject = f"语言 {lang} 不在允许范围"
             return None
         # 记住这局队友说哪国话，下次用对应词表打底
         if lang and info.language_probability > 0.6:
             self._last_lang = lang
+        self.last_reject = ""
         return {"text": text, "lang": lang, "prob": float(info.language_probability),
                 "no_speech": float(no_speech), "logprob": float(avg_logprob)}

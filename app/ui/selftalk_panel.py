@@ -56,9 +56,9 @@ class SelfTalkPanel(RoundedWindow):
         tools.pack(anchor="w", pady=(0, 8), **pad)
         RoundButton(tools, "测试麦克风", command=self.app.diagnose_mic, width=92,
                     height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left")
-        RoundButton(tools, "重新连接", command=self.app.restart_selftalk, width=80,
+        RoundButton(tools, "选择麦克风", command=self.app.open_mic_picker, width=92,
                     height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(6, 0))
-        RoundButton(tools, "声音设置", command=self.app.open_sound_settings, width=80,
+        RoundButton(tools, "声音设置", command=self.app.open_sound_settings, width=76,
                     height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(6, 0))
 
         self.zh_lbl = self._block(b, "中文识别", TEXT_DIM)

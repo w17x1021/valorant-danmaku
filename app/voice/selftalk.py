@@ -140,7 +140,8 @@ class SelfTalk:
                                  strict=True)
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if not res:
-                self.on_status("ready", f"没听清（电平 {peak:.3f}），再说一次试试")
+                reason = getattr(asr, "last_reject", "") or "没听清"
+                self.on_status("ready", f"{reason}（电平 {peak:.3f}）")
                 continue
             text = (res.get("text") or "").strip()
             if len(text) < 2:

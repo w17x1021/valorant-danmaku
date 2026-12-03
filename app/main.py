@@ -324,6 +324,11 @@ class App:
                 audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
                 info.update(ok=True, device=rec.name, backend=rec.backend,
                             peak=float(np.max(np.abs(audio))) if audio.size else 0.0)
+                from .voice.asr import speech_like, zero_crossing_rate
+                like, why = speech_like(audio)
+                info["speech_like"] = like
+                info["why"] = why
+                info["zcr"] = zero_crossing_rate(audio)
                 self._save_wav(audio, "logs/mic_test.wav")
                 seg = Segmenter(threshold=max(0.0035, float(self.cfg.vad_threshold) * 0.6),
                                 silence_ms=max(380, int(self.cfg.vad_silence_ms)),
@@ -372,16 +377,22 @@ class App:
             return
         peak = float(info.get("peak") or 0.0)
         text = (info.get("text") or "").strip()
+        zcr = float(info.get("zcr") or 0.0)
         if peak < 0.002:
             window.set_status(
                 f"6 秒里几乎没声音（峰值 {peak:.4f}）——麦克风可能静音/没接。"
                 f"设备：{info.get('device', '')[:26]}")
             return
+        if not info.get("speech_like", True):
+            window.set_status(
+                f"收到声音但不像人声（过零率 {zcr:.3f}，像撞击/低频噪音）· 峰值 {peak:.3f}"
+                f" · 录音 logs/mic_test.wav")
+            return
         if text:
             window.set_status(f"识别到：「{text[:60]}」 · 峰值 {peak:.3f}")
         else:
             window.set_status(
-                f"有声音（峰值 {peak:.3f}）但没识别出内容 · {info.get('note', '')}"
+                f"有声音、像人声（过零率 {zcr:.3f}）但没识别出内容 · 峰值 {peak:.3f}"
                 f" · 录音已存 logs/mic_test.wav")
 
     def open_sound_settings(self) -> None:
@@ -395,6 +406,18 @@ class App:
                 os.startfile("ms-settings:sound")       # noqa: F821
             except Exception:  # noqa: BLE001
                 self.toast("打不开声音设置，手动打开：设置 → 系统 → 声音")
+
+    def open_mic_picker(self) -> None:
+        """逐个试麦克风：哪个能收到声音就用哪个。"""
+        from .ui.mic_picker import MicPicker
+        try:
+            win = getattr(self, "_mic_win", None)
+            if win is not None and win.winfo_exists():
+                win.lift()
+                return
+        except tk.TclError:
+            pass
+        self._mic_win = MicPicker(self.panel, self)
 
     def _on_self_result(self, res: dict) -> None:
         self.ui_queue.put(lambda r=dict(res): self._show_self(r))
