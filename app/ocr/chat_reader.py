@@ -238,10 +238,13 @@ class ChatReader(threading.Thread):
         self.has_win_ja = any(x.lower().startswith("ja") for x in getattr(ocr, "available", []))
         self.ja_helper = None
         if not self.has_win_ja and str(getattr(cfg, "ja_fallback", "auto")).lower() != "off":
-            from .paddle_ja import PaddleJa
-            self.ja_helper = PaddleJa(cfg)
-            threading.Thread(target=self.ja_helper.ensure, daemon=True,
-                             name="paddle-ja").start()
+            try:
+                from .paddle_ja import PaddleJa
+                self.ja_helper = PaddleJa(cfg)
+                threading.Thread(target=self.ja_helper.ensure, daemon=True,
+                                 name="paddle-ja").start()
+            except Exception:  # noqa: BLE001
+                self.ja_helper = None    # 缺 PaddleOCR 依赖时跳过日语兜底
         self._tmp = project_root() / "cache" / "chat_region.png"
         self._tmp.parent.mkdir(parents=True, exist_ok=True)
         self._last_hash = ""

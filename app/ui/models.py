@@ -4,6 +4,8 @@ from __future__ import annotations
 import contextlib
 import os
 import subprocess
+import sys
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -306,8 +308,10 @@ class ModelManager(RoundedWindow):
     def _install_ja(self) -> None:
         """装日语识别包。
 
-        优先走程序内的 PaddleOCR 离线包（不需要管理员、不走 Windows
-        更新、带进度条）；只有源码版缺依赖时才去跑安装脚本。
+        三种情况：
+        1. PaddleOCR 已装 → 直接进下载队列下模型
+        2. 没装但有安装脚本 → 提示用户运行脚本
+        3. 都没有 → 提示在线安装（自动 pip install）
         """
         from ..ocr import paddle_ja
         if paddle_ja.paddle_available():
@@ -316,20 +320,49 @@ class ModelManager(RoundedWindow):
             self._open_queue()
             self._watch_queue()
             return
-        for name in ("安装日语识别-离线.bat", "安装日语识别.bat"):
-            bat = project_root() / name
-            if bat.exists():
-                # 不用 subprocess+shell=True：窗口化进程里会多起一个 cmd.exe，
-                # 个别机器上会卡住；startfile 直接走系统关联
-                try:
-                    os.startfile(str(bat))
-                except OSError as exc:
-                    self.status.configure(text=f"打开安装脚本失败：{exc}")
+        self._prompt_install_deps()
+
+    def _prompt_install_deps(self) -> None:
+        """提示用户安装缺失的 Python 依赖（日语识别需要 PaddleOCR）。"""
+        msg = ("日语识别需要 PaddleOCR 组件（约 250MB）。\n\n"
+               "点「是」自动在线安装（需几分钟）\n"
+               "点「否」手动运行安装脚本")
+        if messagebox.askyesno("需要安装组件", msg, parent=self):
+            self._install_deps_online()
+        else:
+            for name in ("安装日语识别-离线.bat", "安装日语识别.bat"):
+                bat = project_root() / name
+                if bat.exists():
+                    try:
+                        os.startfile(str(bat))
+                    except OSError as exc:
+                        self.status.configure(text=f"打开脚本失败：{exc}")
+                        return
+                    self.status.configure(text=f"已打开「{name}」，装完回来再点一次")
                     return
-                self.status.configure(
-                    text=f"缺 PaddleOCR 依赖，已打开「{name}」；装完回来再点一次")
-                return
-        self.status.configure(text="缺少 PaddleOCR 依赖，也没找到安装脚本；请重新安装程序")
+            self.status.configure(text="没找到安装脚本，点「是」可在线安装")
+
+    def _install_deps_online(self) -> None:
+        """在线安装 PaddleOCR 依赖（pip install）。"""
+        self.status.configure(text="正在安装 PaddleOCR 组件（约 250MB，请耐心等待）…")
+
+        def work() -> None:
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", "pip", "install", "-q",
+                     "--disable-pip-version-check", "paddlepaddle>=3.0",
+                     "paddleocr>=3.0", "-i", "https://pypi.tuna.tsinghua.edu.cn/simple"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                proc.wait(timeout=600)
+                ok = proc.returncode == 0
+                msg = "安装完成，再点一次「安装日语包」" if ok else f"安装失败（退出码 {proc.returncode}）"
+            except Exception as exc:  # noqa: BLE001
+                ok = False
+                msg = f"安装异常：{exc}"
+            self.after(0, lambda: (self.status.configure(text=msg), self._refresh()))
+
+        threading.Thread(target=work, daemon=True, name="pip-install").start()
 
     # ------------------------------------------------------------------
     def _open_queue(self) -> None:
