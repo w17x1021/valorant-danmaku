@@ -213,14 +213,22 @@ class LayeredWindow:
         if not self.visible:
             user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
             self.visible = True
-        user32.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0,
+        # 只在游戏全屏时置顶，切到浏览器等窗口自动退后
+        from .topmost import game_in_foreground
+        z_order = wintypes.HWND(-1) if game_in_foreground() else wintypes.HWND(-2)
+        user32.SetWindowPos(self.hwnd, z_order, 0, 0, 0, 0,
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
     def keep_topmost(self) -> None:
-        """有的游戏会把自己顶到最前，这里定期再抢一次。"""
+        """只在游戏全屏时保持置顶，切到浏览器等窗口自动退后。"""
         if self.hwnd:
-            user32.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            from .topmost import game_in_foreground
+            if game_in_foreground():
+                user32.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            else:
+                user32.SetWindowPos(self.hwnd, wintypes.HWND(-2), 0, 0, 0, 0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
     def hide(self) -> None:
         if self.visible:

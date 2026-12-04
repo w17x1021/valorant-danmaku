@@ -152,12 +152,17 @@ class DanmakuOverlay:
         self.win.after(16, self.tick)
 
     def _keep_topmost(self) -> None:
+        """只在游戏全屏时保持置顶，切到浏览器等窗口自动退后。"""
         if self.visible and self._hwnd:
             try:
-                self.win.attributes("-topmost", True)
+                from .topmost import game_in_foreground
+                if game_in_foreground():
+                    self.win.attributes("-topmost", True)
+                else:
+                    self.win.attributes("-topmost", False)
             except tk.TclError:
                 pass
-        self.win.after(1500, self._keep_topmost)
+        self.win.after(800, self._keep_topmost)
 
     # ------------------------------------------------------------------
     def clear(self) -> None:
@@ -365,12 +370,17 @@ class SubtitleBox:
         self.win.after(250, self.tick)
 
     def _keep_topmost(self) -> None:
+        """只在游戏全屏时保持置顶，切到浏览器等窗口自动退后。"""
         if self._shown:
             try:
-                self.win.attributes("-topmost", True)
+                from .topmost import game_in_foreground
+                if game_in_foreground():
+                    self.win.attributes("-topmost", True)
+                else:
+                    self.win.attributes("-topmost", False)
             except tk.TclError:
                 pass
-        self.win.after(1500, self._keep_topmost)
+        self.win.after(800, self._keep_topmost)
 
     # ------------------------------------------------------------------
     def clear(self) -> None:
