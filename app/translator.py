@@ -493,7 +493,7 @@ class Translator:
                         if not is_llm:          # 大模型输出的句子别再过机翻后处理
                             from .game_terms import polish_zh
                             out = polish_zh(out)
-                    self._store(key, out, p.label or p.name)
+                    self._store(key, out, self._prov_label(p))
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
@@ -513,6 +513,18 @@ class Translator:
                 for k in list(self._cache)[:1000]:
                     self._cache.pop(k, None)
                     self._cache_prov.pop(k, None)
+
+    def _prov_label(self, p) -> str:
+        """给缓存存一条好读的来源名：大模型存「在线 小米 MiMo」/「本地 Ollama」。"""
+        if p is self.llm_provider:
+            try:
+                from . import llm as llm_mod
+                s = llm_mod.effective(self.cfg)
+                kind = "本地" if s.kind == "local" else "在线"
+                return f"{kind} {s.label.split('（')[0].strip()}"
+            except Exception:  # noqa: BLE001
+                return "大模型"
+        return p.label or p.name
 
     def translate_to(self, text: str, src: str, tgt: str) -> Optional[Translation]:
         """指定源语言和目标语言（用于「我说的话」翻成日文/英文）。"""
@@ -547,7 +559,7 @@ class Translator:
                     if tgt == "ja":
                         from .agents import en_names_to_ja
                         out = en_names_to_ja(out)
-                    self._store(key, out, p.label or p.name)
+                    self._store(key, out, self._prov_label(p))
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
                 self._bad_until[p.name] = now + (20 if is_llm else 45)
@@ -598,7 +610,7 @@ class Translator:
                     if tgt == "ja":
                         from .agents import en_names_to_ja
                         out = en_names_to_ja(out)
-                    self._store(key, out, p.label or p.name)
+                    self._store(key, out, self._prov_label(p))
                     return Translation(out, p.name, src)
             except Exception:  # noqa: BLE001
                 continue

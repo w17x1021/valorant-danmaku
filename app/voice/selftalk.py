@@ -317,25 +317,22 @@ class SelfTalk:
                 return f"🤖 {label}"
             except Exception:  # noqa: BLE001
                 return "🤖 在线大模型"
-        # 缓存命中：带上原始来源
+        # 缓存命中：带上原始来源（如「⚡ 缓存 · 在线 小米 MiMo」「⚡ 缓存 · 免费机翻」）
         for p in providers:
             if p.startswith("缓存"):
                 orig = ""
                 if "(" in p:
                     orig = p.split("(", 1)[1].rstrip(")")
-                if orig in ("llm", "openai"):
-                    try:
-                        from .. import llm as llm_mod
-                        if cfg is None:
-                            from ..config import Config
-                            cfg = Config()
-                        s = llm_mod.effective(cfg)
-                        return f"⚡ 缓存 · {s.label.split('（')[0].strip()}"
-                    except Exception:  # noqa: BLE001
-                        return "⚡ 缓存 · 在线大模型"
-                if orig:
-                    return f"⚡ 缓存 · {orig}"
-                return "⚡ 缓存"
+                if not orig:
+                    return "⚡ 缓存 · 未知来源"
+                # 区分本地模型和在线模型
+                if orig.startswith("本地"):
+                    return f"⚡ 缓存 · {orig}"      # 如「⚡ 缓存 · 本地 Ollama」
+                if orig.startswith("在线"):
+                    return f"⚡ 缓存 · {orig}"      # 如「⚡ 缓存 · 在线 小米 MiMo」
+                if orig in ("llm", "openai", "大模型"):
+                    return "⚡ 缓存 · 在线大模型"
+                return f"⚡ 缓存 · {orig}"          # 如「⚡ 缓存 · youdao」
         if "术语" in names:
             return "📋 术语直译"
         return "🔄 免费机翻"
