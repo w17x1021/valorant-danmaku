@@ -157,31 +157,40 @@ class SelfTalk:
                 src = "zh"
             self.last_text = text
             self.on_status("translating", f"「{text}」→ 翻译中…")
-            ja, en = self._translate_pair(text, src)
+            ja, en, src_tag = self._translate_pair(text, src)
             self.count += 1
             self.translated += 1
-            self.last = {"zh": text, "ja": ja, "en": en, "src": src, "ts": time.time()}
+            self.last = {"zh": text, "ja": ja, "en": en, "src": src,
+                         "src_tag": src_tag, "ts": time.time()}
             self.on_result(dict(self.last))
             self.on_status("ready", f"已翻译 {self.translated} 句")
 
     # ------------------------------------------------------------------
-    def _translate_pair(self, text: str, src: str) -> tuple[str, str]:
-        """日/英一起翻译：两个目标并行，省一半等待时间。"""
+    def _translate_pair(self, text: str, src: str) -> tuple[str, str, str]:
+        """日/英一起翻译：两个目标并行，省一半等待时间。
+
+        返回 (日语, 英语, 来源标记)，来源标记告诉 UI 这次是
+        走了在线大模型还是免费机翻。
+        """
         tr = self.translator
         if tr is None:
-            return "", ""
+            return "", "", ""
         targets = [t for t in ("ja", "en") if t != src]
         out: dict[str, str] = {}
+        providers: list[str] = []
         lock = threading.Lock()
 
         def job(tgt: str) -> None:
             try:
                 r = tr.translate_to(text, src, tgt)
                 value = (r.text if r else "") or ""
+                prov = (r.provider if r else "") or ""
             except Exception:  # noqa: BLE001
-                value = ""
+                value, prov = "", ""
             with lock:
                 out[tgt] = value
+                if prov:
+                    providers.append(prov)
 
         threads = [threading.Thread(target=job, args=(t,), daemon=True,
                                     name=f"self-{t}") for t in targets]
@@ -191,7 +200,23 @@ class SelfTalk:
             t.join(timeout=15.0)
         with lock:
             snapshot = dict(out)
-        return snapshot.get("ja", ""), snapshot.get("en", "")
+            provs = list(providers)
+        tag = self._source_tag(provs)
+        return snapshot.get("ja", ""), snapshot.get("en", ""), tag
+
+    @staticmethod
+    def _source_tag(providers: list[str]) -> str:
+        """把 provider 名字翻译成人能看懂的来源标记。"""
+        if not providers:
+            return ""
+        names = set(providers)
+        if names & {"llm", "openai"}:
+            return "🤖 在线大模型"
+        if "缓存" in names:
+            return "⚡ 缓存"
+        if "术语" in names:
+            return "📋 术语直译"
+        return "🔄 免费机翻"
 
     # ------------------------------------------------------------------
     @staticmethod

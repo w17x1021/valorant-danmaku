@@ -41,13 +41,18 @@ class Preset:
 
 
 PRESETS: list[Preset] = [
-    Preset("deepseek", "DeepSeek（国内直连，便宜）", "online",
-           "https://api.deepseek.com/v1", "deepseek-chat", True,
-           "充 10 块能用很久；延迟约 0.5~1.2s"),
-    Preset("ark", "火山方舟 Ark（豆包 / DeepSeek，国内直连）", "online",
+    # ===== 三大引擎（单独一栏，排最前）=====
+    Preset("ark", "豆包 · 火山方舟（国内直连）", "online",
            "https://ark.cn-beijing.volces.com/api/v3", "deepseek-v4-1-flash-260910", True,
            "token 以 ark- 开头；模型要先在方舟控制台开通。已默认关掉思考（1.3s→0.7s）",
            {"thinking": {"type": "disabled"}}),
+    Preset("deepseek", "DeepSeek（国内直连，便宜）", "online",
+           "https://api.deepseek.com/v1", "deepseek-chat", True,
+           "充 10 块能用很久；延迟约 0.5~1.2s"),
+    Preset("xiaomi", "小米 MiMo（国内直连）", "online",
+           "https://api-mimo.xiaomi.com/v1", "MiMo-V2.5", True,
+           "小米大模型 API；密钥 sk- 开头。模型名可在「拉取列表」里选"),
+    # ===== 其他在线模型 =====
     Preset("siliconflow", "硅基流动 SiliconFlow（有免费额度）", "online",
            "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", True,
            "国内直连，小模型够快"),
@@ -63,6 +68,7 @@ PRESETS: list[Preset] = [
     Preset("openai", "OpenAI（需要外网）", "online",
            "https://api.openai.com/v1", "gpt-4o-mini", True,
            "国内直连不通，得挂代理"),
+    # ===== 本地模型 =====
     Preset("ollama", "本地 Ollama", "local",
            "http://127.0.0.1:11434/v1", "qwen2.5:7b", False,
            "先 `ollama serve`，再 `ollama pull qwen2.5:7b`"),

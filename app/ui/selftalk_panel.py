@@ -138,6 +138,11 @@ class SelfTalkPanel(RoundedWindow):
         self.zh_lbl.configure(text=(res.get("zh") or PLACEHOLDER)[:80])
         self.ja_lbl.configure(text=(res.get("ja") or "—")[:80])
         self.en_lbl.configure(text=(res.get("en") or "—")[:80])
+        # 翻译来源标记：🤖 在线大模型 / 🔄 免费机翻 / ⚡ 缓存 / 📋 术语
+        tag = res.get("src_tag") or ""
+        if tag:
+            self.status_var.set(f"已翻译 · {tag}")
+            self.status_lbl.configure(text=f"已翻译 · {tag}")
 
     def clear(self) -> None:
         self.zh_lbl.configure(text=PLACEHOLDER)
