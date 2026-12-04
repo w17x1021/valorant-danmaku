@@ -42,15 +42,20 @@
 
 ## 零、安装（下载哪个）
 
-到 Releases 页面下载 **V1.0** 的两个文件，放在同一个文件夹里：
+到 [Releases 页面](https://github.com/w17x1021/valorant-danmaku/releases) 下载 **V1.1**：
 
-| 文件 | 作用 |
-|---|---|
-| `ValorantDanmaku-portable.zip` | 绿色版程序本体（约 850MB） |
-| `install-portable.bat` | 解压安装器 |
+| 文件 | 大小 | 用法 | 适合 |
+|---|---|---|---|
+| **`ValorantDanmaku-Setup-1.1.exe`** | **64 MB** | ⭐ **双击安装** → 选目录 → 自动创建桌面快捷方式 | **大多数人（推荐）** |
+| `ValorantDanmaku-core-93MB.zip` | 93 MB | 解压到任意目录，双击 `ValorantDanmaku.exe` | 喜欢绿色免安装 |
+| `ValorantDanmaku-portable.zip` | 317 MB | 同上，但内置日语 OCR 组件 | 需要日语识别、不想再下载 |
+| `install-portable.bat` | - | 配合任意 zip：选目录解压 + 建快捷方式 | 想选安装位置但不想用 Setup |
 
-双击 `install-portable.bat` → 选一个安装目录 → 自动解压并创建桌面快捷方式（不需要管理员）。
-也可以自己把 zip 解压到任意目录，双击里面的 `ValorantDanmaku.exe`。
+> **推荐下载 Setup 安装程序**（64MB）：和普通 Windows 软件一样，双击 → 下一步 → 完成。
+> 不用手动建文件夹、不用解压，自动创建桌面快捷方式和卸载入口。
+>
+> **核心版功能齐全**，只是日语 OCR 需要额外下载组件（点「安装日语包」自动装）。
+> 语音包、显卡加速本来就在程序内下载，所有版本体验一致。
 
 **安装包不含语音模型和显卡加速库**（这两样加起来 3GB，放不进仓库），第一次打开后到左侧「模型」页按需下载：
 
