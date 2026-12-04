@@ -89,6 +89,16 @@ class RoundedWindow(tk.Toplevel):
         self.canvas.create_text(x, self.HEADER // 2 + 1, text=title, anchor="w",
                                 fill=TEXT, font=(FONT, 11, "bold"))
 
+        # 最小化按钮（-号）：收起窗口而不是退出
+        self._min_id = self.canvas.create_text(
+            width - 46, self.HEADER // 2 + 1, text="—", fill=TEXT_FAINT,
+            font=(FONT, 11), tags=("minimize",))
+        self.canvas.tag_bind("minimize", "<Enter>", lambda e: self.canvas.itemconfigure(
+            self._min_id, fill=TEXT))
+        self.canvas.tag_bind("minimize", "<Leave>", lambda e: self.canvas.itemconfigure(
+            self._min_id, fill=TEXT_FAINT))
+        self.canvas.tag_bind("minimize", "<Button-1>", lambda e: self._minimize())
+
         self._close_id = self.canvas.create_text(
             width - 22, self.HEADER // 2 + 1, text="✕", fill=TEXT_FAINT,
             font=(FONT, 11), tags=("close",))
@@ -179,6 +189,13 @@ class RoundedWindow(tk.Toplevel):
             self._on_close()
         else:
             self.destroy()
+
+    def _minimize(self) -> None:
+        """最小化（收起窗口，不退出）。F6 或双击桌面图标可恢复。"""
+        try:
+            self.withdraw()
+        except tk.TclError:
+            pass
 
 
 class RoundButton(tk.Canvas):
