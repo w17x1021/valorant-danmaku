@@ -55,3 +55,9 @@ def game_in_foreground(our_hwnds: set[int] | None = None) -> bool:
     if our_hwnds and hwnd in our_hwnds:
         return True
     return is_fullscreen(hwnd)
+
+
+def is_our_window_foreground(our_hwnds: set[int]) -> bool:
+    """前台窗口是否是我们自己的某个窗口（面板/设置/引擎等）。"""
+    hwnd = _foreground_hwnd()
+    return bool(hwnd and hwnd in our_hwnds)

@@ -155,14 +155,20 @@ class DanmakuOverlay:
         """只在游戏全屏时保持置顶，切到浏览器等窗口自动退后。"""
         if self.visible and self._hwnd:
             try:
-                from .topmost import game_in_foreground
-                if game_in_foreground():
+                from .topmost import is_fullscreen
+                import ctypes
+                u32 = ctypes.windll.user32
+                fg = u32.GetForegroundWindow()
+                my_root = u32.GetAncestor(self._hwnd, 2) or self._hwnd
+                is_ours = (fg == my_root or fg == self._hwnd)
+                game_active = bool(fg) and is_fullscreen(fg)
+                if game_active or is_ours:
                     self.win.attributes("-topmost", True)
                 else:
                     self.win.attributes("-topmost", False)
             except tk.TclError:
                 pass
-        self.win.after(800, self._keep_topmost)
+        self.win.after(300, self._keep_topmost)
 
     # ------------------------------------------------------------------
     def clear(self) -> None:
@@ -373,14 +379,20 @@ class SubtitleBox:
         """只在游戏全屏时保持置顶，切到浏览器等窗口自动退后。"""
         if self._shown:
             try:
-                from .topmost import game_in_foreground
-                if game_in_foreground():
+                from .topmost import is_fullscreen
+                import ctypes
+                u32 = ctypes.windll.user32
+                fg = u32.GetForegroundWindow()
+                my_root = u32.GetAncestor(self.win.winfo_id(), 2) or self.win.winfo_id()
+                is_ours = (fg == my_root)
+                game_active = bool(fg) and is_fullscreen(fg)
+                if game_active or is_ours:
                     self.win.attributes("-topmost", True)
                 else:
                     self.win.attributes("-topmost", False)
             except tk.TclError:
                 pass
-        self.win.after(800, self._keep_topmost)
+        self.win.after(300, self._keep_topmost)
 
     # ------------------------------------------------------------------
     def clear(self) -> None:

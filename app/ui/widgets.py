@@ -111,20 +111,37 @@ class RoundedWindow(tk.Toplevel):
         self._keep_topmost()
 
     def _keep_topmost(self) -> None:
-        """智能置顶：游戏全屏或本窗口有焦点时才置顶，否则退后。
+        """智能置顶：只在游戏全屏时强制置顶，其他时候看前台窗口是谁。
 
-        之前无条件 topmost，导致用户在桌面/浏览器时面板也盖在最上面。
+        用 Win32 GetForegroundWindow + GetAncestor(GA_ROOT) 获取真实顶层
+        hwnd（overrideredirect 窗口的 winfo_id 不等于顶层 hwnd），
+        否则会出现「点了两次才退后」的情况。
         """
         try:
             if not self.winfo_exists():
                 return
-            from .topmost import game_in_foreground
-            focused = self.focus_get() is not None
-            if game_in_foreground() or focused:
+            from .topmost import is_fullscreen
+            import ctypes
+            u32 = ctypes.windll.user32
+            fg = u32.GetForegroundWindow()
+            # 我们所有窗口的顶层 hwnd
+            mine = set()
+            for win in self.winfo_toplevel().winfo_children() + [self.winfo_toplevel()]:
+                try:
+                    h = u32.GetAncestor(win.winfo_id(), 2)  # GA_ROOT=2
+                    if h:
+                        mine.add(h)
+                except Exception:  # noqa: BLE001
+                    pass
+            my_root = u32.GetAncestor(self.winfo_id(), 2) or self.winfo_id()
+            mine.add(my_root)
+            is_ours = fg in mine
+            game_active = bool(fg) and is_fullscreen(fg)
+            if game_active or is_ours:
                 self.attributes("-topmost", True)
             else:
                 self.attributes("-topmost", False)
-            self.after(800, self._keep_topmost)
+            self.after(300, self._keep_topmost)     # 300ms 响应更快
         except tk.TclError:
             pass
 
