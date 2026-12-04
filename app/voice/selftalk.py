@@ -213,24 +213,44 @@ class SelfTalk:
 
     @staticmethod
     def _source_tag(providers: list[str], cfg=None) -> str:
-        """把 provider 名字翻译成人能看懂的来源标记。"""
+        """把 provider 名字翻译成人能看懂的来源标记。
+
+        provider 可能是 llm / youdao / bing / 术语 / 缓存(原始来源) 等。
+        """
         if not providers:
             return ""
         names = set(providers)
+        # LLM
         if names & {"llm", "openai"}:
-            # 显示具体用的哪个引擎（豆包/DeepSeek/小米等）
             try:
                 from .. import llm as llm_mod
                 if cfg is None:
                     from ..config import Config
                     cfg = Config()
                 s = llm_mod.effective(cfg)
-                label = s.label.split("（")[0].strip()   # 去掉括号说明
+                label = s.label.split("（")[0].strip()
                 return f"🤖 {label}"
             except Exception:  # noqa: BLE001
                 return "🤖 在线大模型"
-        if "缓存" in names:
-            return "⚡ 缓存"
+        # 缓存命中：带上原始来源
+        for p in providers:
+            if p.startswith("缓存"):
+                orig = ""
+                if "(" in p:
+                    orig = p.split("(", 1)[1].rstrip(")")
+                if orig in ("llm", "openai"):
+                    try:
+                        from .. import llm as llm_mod
+                        if cfg is None:
+                            from ..config import Config
+                            cfg = Config()
+                        s = llm_mod.effective(cfg)
+                        return f"⚡ 缓存 · {s.label.split('（')[0].strip()}"
+                    except Exception:  # noqa: BLE001
+                        return "⚡ 缓存 · 在线大模型"
+                if orig:
+                    return f"⚡ 缓存 · {orig}"
+                return "⚡ 缓存"
         if "术语" in names:
             return "📋 术语直译"
         return "🔄 免费机翻"

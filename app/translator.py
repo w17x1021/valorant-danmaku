@@ -350,6 +350,7 @@ class Translator:
         self.cfg = cfg
         self.cache_path = project_root() / "cache" / "translations.json"
         self._cache: dict[str, str] = {}
+        self._cache_prov: dict[str, str] = {}    # 每条缓存的原始翻译来源
         self._lock = threading.Lock()
         self._dirty = False
         self._bad_until: dict[str, float] = {}
@@ -464,13 +465,15 @@ class Translator:
         key = f"{src}|{text.lower()}"
         with self._lock:
             hit = self._cache.get(key)
+            prov = self._cache_prov.get(key, "")
         if hit:
-            return Translation(hit, "缓存", src)
+            label = f"缓存({prov})" if prov else "缓存"
+            return Translation(hit, label, src)
 
         short = text.lower().strip(" .!?~")
         if src == "en" and short in CALLOUTS:
             out = CALLOUTS[short]
-            self._store(key, out)
+            self._store(key, out, "术语")
             return Translation(out, "术语", src)
 
         now = time.time()
@@ -490,7 +493,7 @@ class Translator:
                         if not is_llm:          # 大模型输出的句子别再过机翻后处理
                             from .game_terms import polish_zh
                             out = polish_zh(out)
-                    self._store(key, out)
+                    self._store(key, out, p.label or p.name)
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
@@ -501,13 +504,15 @@ class Translator:
             return Translation(text, "未翻译", src)
         return Translation(text, "未翻译", src)
 
-    def _store(self, key: str, value: str) -> None:
+    def _store(self, key: str, value: str, provider: str = "") -> None:
         with self._lock:
             self._cache[key] = value
+            self._cache_prov[key] = provider
             self._dirty = True
             if len(self._cache) > 5000:
                 for k in list(self._cache)[:1000]:
                     self._cache.pop(k, None)
+                    self._cache_prov.pop(k, None)
 
     def translate_to(self, text: str, src: str, tgt: str) -> Optional[Translation]:
         """指定源语言和目标语言（用于「我说的话」翻成日文/英文）。"""
@@ -519,8 +524,10 @@ class Translator:
         key = f"{src}>{tgt}|{text.lower()}"
         with self._lock:
             hit = self._cache.get(key)
+            prov = self._cache_prov.get(key, "")
         if hit:
-            return Translation(hit, "缓存", src)
+            label = f"缓存({prov})" if prov else "缓存"
+            return Translation(hit, label, src)
         plain = text
         if src == "zh":
             from .game_terms import normalize_zh
@@ -540,7 +547,7 @@ class Translator:
                     if tgt == "ja":
                         from .agents import en_names_to_ja
                         out = en_names_to_ja(out)
-                    self._store(key, out)
+                    self._store(key, out, p.label or p.name)
                     return Translation(out, p.name, src)
             except Exception as exc:  # noqa: BLE001
                 self._bad_until[p.name] = now + (20 if is_llm else 45)
