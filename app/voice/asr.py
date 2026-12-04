@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import sys
@@ -143,11 +144,11 @@ def normalize_audio(audio: np.ndarray, target_rms: float = 0.10,
     return (x * gain).astype(np.float32)
 
 
-def _setup_cuda_dlls() -> None:
-    r"""pip 装的 cuBLAS/cuDNN 在 Windows 上不在 DLL 搜索路径里，手动加进去。
+_CUDA_PRELOADED: list[str] = []
 
-    打包成 exe 后位置变成 <程序目录>\_internal\nvidia\...，这里两种都找。
-    """
+
+def _cuda_dirs() -> list[Path]:
+    """可能放 cuBLAS/cuDNN 的目录（按优先级）。"""
     roots = [Path(sys.prefix) / "Lib" / "site-packages"]
     try:
         from ..config import project_root
@@ -157,15 +158,62 @@ def _setup_cuda_dlls() -> None:
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).parent
         roots += [base / "_internal", base]
+    out: list[Path] = []
     for root in roots:
         for sub in ("nvidia/cublas/bin", "nvidia/cudnn/bin", "nvidia/cuda_nvrtc/bin"):
             p = root / sub
-            if p.exists():
-                try:
-                    os.add_dll_directory(str(p))
-                except (OSError, AttributeError):
-                    pass
-                os.environ["PATH"] = str(p) + os.pathsep + os.environ.get("PATH", "")
+            if p.is_dir() and p not in out:
+                out.append(p)
+    return out
+
+
+def _setup_cuda_dlls() -> list[str]:
+    r"""把自带的 cuBLAS / cuDNN 绑给当前进程。
+
+    只加 `os.add_dll_directory` 是不够的：如果系统 PATH 里已经有一份版本
+    不匹配的 cuBLAS/cuDNN（很多机器装过 CUDA Toolkit 或别的 AI 软件），
+    ctranslate2 会先绑定那一份，然后卡死在编码器前向里（实测卡死 >180s，
+    GPU 利用率只有 15%，CPU 几乎不动）。
+    所以这里用绝对路径**显式 LoadLibrary** 一遍，把正确版本先占住。
+    """
+    global _CUDA_PRELOADED
+    loaded: list[str] = []
+    for d in _cuda_dirs():
+        try:
+            os.add_dll_directory(str(d))
+        except (OSError, AttributeError):
+            pass
+        # 显式加载，顺序：底层依赖在前
+        for name in ("cublasLt64_12.dll", "cublas64_12.dll",
+                     "cudnn_ops64_9.dll", "cudnn_graph64_9.dll",
+                     "cudnn_engines_precompiled64_9.dll",
+                     "cudnn_engines_runtime_compiled64_9.dll",
+                     "cudnn_heuristic64_9.dll", "cudnn_adv64_9.dll",
+                     "cudnn_cnn64_9.dll", "cudnn64_9.dll"):
+            p = d / name
+            if not p.is_file():
+                continue
+            try:
+                ctypes.WinDLL(str(p))
+                loaded.append(str(p))
+            except OSError:
+                pass
+        os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+    _CUDA_PRELOADED = loaded
+    return loaded
+
+
+def _log_boot(msg: str) -> None:
+    """语音启动日志：出问题时能直接看出用了哪套 CUDA 库、有没有降级。"""
+    try:
+        import time as _t
+        from ..config import project_root as _root
+        path = _root() / "logs" / "asr_boot.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{_t.strftime('%H:%M:%S')} {msg}\n")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class Asr:
@@ -264,17 +312,33 @@ class Asr:
             last_err = ""
             for device, compute in plan:
                 if device == "cuda":
-                    _setup_cuda_dlls()
+                    loaded = _setup_cuda_dlls()
+                    _log_boot(f"cuda dlls preloaded: {len(loaded)} 个 · "
+                              + (os.path.dirname(loaded[0]) if loaded else "未找到自带库"))
                 try:
-                    self.model = WhisperModel(str(target), device=device,
-                                              compute_type=compute,
-                                              local_files_only=True)
-                    self.device_used, self.compute_used = device, compute
-                    break
+                    model = WhisperModel(str(target), device=device,
+                                         compute_type=compute, local_files_only=True)
                 except Exception as exc:  # noqa: BLE001
                     last_err = f"{device}: {type(exc).__name__}: {exc}"
-                    self.model = None
+                    _log_boot(f"{device} 加载失败：{last_err[:120]}")
                     continue
+
+                if device == "cuda":
+                    # 卡死兜底：某些机器上 CUDA 能加载但第一次前向会挂住
+                    # （系统里有版本不匹配的 cuBLAS/cuDNN）。用带超时的预热探测，
+                    # 超时就换 CPU，绝不让整个程序卡在识别上。
+                    ok, cost = self._probe(model, timeout=20.0)
+                    _log_boot(f"cuda probe ok={ok} cost={cost:.1f}s")
+                    if not ok:
+                        last_err = "cuda 预热超时（显卡加速不可用，已改用 CPU）"
+                        try:
+                            del model
+                        except Exception:  # noqa: BLE001
+                            pass
+                        continue
+                self.model = model
+                self.device_used, self.compute_used = device, compute
+                break
 
             self.loading = False
             if self.model is None:
@@ -282,17 +346,38 @@ class Asr:
                 self.on_status("error", f"语音模型加载失败：{self.error}")
                 return False
             tag = "GPU" if self.device_used == "cuda" else "CPU"
-            self.on_status("ready", f"语音模型就绪（{tag} · {self.cfg.asr_model}）")
-            # 第一次推理要初始化 cuDNN 内核（十几秒），先跑一段静音预热掉，
-            # 免得用户开口的第一句等太久
-            try:
-                probe = np.zeros(16000, dtype=np.float32)
-                list(self.model.transcribe(probe, language="zh", beam_size=1)[0])
-            except Exception:  # noqa: BLE001
-                pass
+            if self.device_used == "cuda":
+                try:
+                    probe = np.zeros(16000, dtype=np.float32)
+                    list(self.model.transcribe(probe, language="zh", beam_size=1)[0])
+                except Exception:  # noqa: BLE001
+                    pass
             self.ready = True
+            _log_boot(f"ready device={self.device_used} compute={self.compute_used}")
             self.on_status("ready", f"语音模型就绪（{tag} · {self.cfg.asr_model}）")
             return True
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _probe(model, timeout: float = 20.0) -> tuple[bool, float]:
+        """带超时的预热探测：跑一段静音，确认前向真的能返回。"""
+        done = threading.Event()
+        result = {"ok": False}
+        t0 = time.time()
+
+        def run() -> None:
+            try:
+                probe = np.zeros(16000, dtype=np.float32)
+                list(model.transcribe(probe, language="zh", beam_size=1)[0])
+                result["ok"] = True
+            except Exception:  # noqa: BLE001
+                result["ok"] = False
+            finally:
+                done.set()
+
+        threading.Thread(target=run, daemon=True, name="cuda-probe").start()
+        finished = done.wait(timeout)
+        return bool(finished and result["ok"]), time.time() - t0
 
     # ------------------------------------------------------------------
     def _prompt_for(self, language: str | None) -> str | None:
