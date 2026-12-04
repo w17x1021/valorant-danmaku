@@ -112,6 +112,16 @@ class VoiceListener:
             self.out.put(ev)
 
     # ------------------------------------------------------------------
+    def _update_rms(self, audio) -> None:
+        """更新语音段的 RMS 均值，给 is_agent_voice_line 做能量判据。"""
+        try:
+            import numpy as np
+            x = np.asarray(audio, dtype=np.float32).reshape(-1)
+            rms = float(np.sqrt(np.mean(x ** 2))) if x.size else 0.0
+            self._chat_rms = 0.7 * self._chat_rms + 0.3 * rms
+        except Exception:  # noqa: BLE001
+            pass
+
     def stop_all(self) -> None:
         self.stop.set()
 
