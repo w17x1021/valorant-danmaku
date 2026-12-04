@@ -53,6 +53,7 @@ class SelfTalk:
         self.last_text = ""
         self.last_peak = 0.0
         self._paused = threading.Event()
+        self._last_good_status = ""      # 最近一次成功翻译的状态（不被噪音丢弃覆盖）
 
     # ------------------------------------------------------------------
     @property
@@ -144,7 +145,11 @@ class SelfTalk:
                 reason = getattr(asr, "last_reject", "") or "没听清"
                 self._log_utt(audio, peak, "", reason, raw_peak)
                 self._dump_utterance(audio, tag="reject")
-                self.on_status("ready", f"{reason}（原始电平 {raw_peak:.4f}）")
+                # 如果最近刚成功翻译过，不显示噪音丢弃的提示（避免覆盖好消息）
+                if self._last_good_status and time.time() - self.last.get("ts", 0) < 8:
+                    pass    # 保持上一次成功翻译的状态
+                else:
+                    self.on_status("ready", f"{reason}（原始电平 {raw_peak:.4f}）")
                 continue
             text = (res.get("text") or "").strip()
             if len(text) < 2:
@@ -163,7 +168,9 @@ class SelfTalk:
             self.last = {"zh": text, "ja": ja, "en": en, "src": src,
                          "src_tag": src_tag, "ts": time.time()}
             self.on_result(dict(self.last))
-            self.on_status("ready", f"已翻译 {self.translated} 句 · {src_tag}")
+            good_status = f"已翻译 {self.translated} 句 · {src_tag}"
+            self._last_good_status = good_status
+            self.on_status("ready", good_status)
 
     # ------------------------------------------------------------------
     def _translate_pair(self, text: str, src: str) -> tuple[str, str, str]:
