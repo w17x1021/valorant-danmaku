@@ -32,13 +32,20 @@ $mode = if ($Console) { "--console" } else { "--windowed" }
 $dist = Join-Path $OutDir "dist"
 $work = Join-Path $OutDir "work"
 
-# 核心包需要 collect-all（有数据文件/动态导入）
+# 核心包需要 collect-all（有数据文件/动态导入/原生 DLL）
 $collectAll = @(
     "ctranslate2", "faster_whisper", "tokenizers",
-    "soundcard", "sounddevice", "av", "huggingface_hub"
+    "soundcard", "av", "huggingface_hub",
+    "cffi", "pycparser", "certifi"
 )
 
-# 明确排除的重型可选包
+# 单文件模块用 hidden-import（collect-all 收不到单文件）
+$hiddenImports = @(
+    "sounddevice", "typing_extensions", "numpy", "PIL"
+)
+
+# 明确排除的重型可选包（只排真正不需要的）
+# 注意：cffi/typing_extensions/pycparser 是 soundcard/ctranslate2 的必需依赖，不能排
 $excludes = @(
     "paddle", "paddlex", "paddleocr", "cv2", "opencv-python",
     "onnxruntime", "pandas", "pypdfium2", "pypdfium2_raw",
@@ -46,8 +53,7 @@ $excludes = @(
     "PaddleOCR", "shapely", "pyclipper", "pydantic", "pydantic_core",
     "cryptography", "hf_xet", "frozenlist", "yarl", "multidict",
     "aiohttp", "aiosignal", "aiohappyeyeballs", "propcache",
-    "certifi", "charset_normalizer", "chardet", "idna",
-    "bcrypt", "cffi", "pycparser", "typing_extensions"
+    "bcrypt"
 )
 
 $cliArgs = @(
@@ -65,6 +71,7 @@ $cliArgs = @(
     "--collect-submodules", "app"
 )
 foreach ($pkg in $collectAll) { $cliArgs += @("--collect-all", $pkg) }
+foreach ($pkg in $hiddenImports) { $cliArgs += @("--hidden-import", $pkg) }
 foreach ($pkg in $excludes) { $cliArgs += @("--exclude-module", $pkg) }
 $cliArgs += (Join-Path $root "run.pyw")
 

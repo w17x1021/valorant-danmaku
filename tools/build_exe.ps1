@@ -36,8 +36,8 @@ $work = Join-Path $OutDir "work"
 $collectAll = @(
     "paddlex", "paddle", "cv2",
     "ctranslate2", "faster_whisper", "tokenizers",
-    "soundcard", "sounddevice", "av", "onnxruntime",
-    "huggingface_hub"
+    "soundcard", "av", "onnxruntime",
+    "huggingface_hub", "cffi", "pycparser", "certifi"
 )
 
 $cliArgs = @(
@@ -53,6 +53,8 @@ $cliArgs = @(
     "--add-data", "$root\assets;assets",
     "--add-data", "$root\app\ocr\ocr_worker.ps1;app\ocr",
     "--hidden-import", "paddlex",
+    "--hidden-import", "sounddevice",
+    "--hidden-import", "typing_extensions",
     "--collect-submodules", "app",
     "--exclude-module", "pytest",
     "--exclude-module", "matplotlib",
