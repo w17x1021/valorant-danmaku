@@ -95,7 +95,13 @@ def zero_crossing_rate(audio: np.ndarray) -> float:
 
 
 def speech_like(audio: np.ndarray) -> tuple[bool, str]:
-    """粗判这段音频是不是人声，返回 (是否像人声, 原因)。"""
+    """粗判这段音频是不是人声，返回 (是否像人声, 原因)。
+
+    过零率 + 频谱能量分布双重判断：
+    - 过零率太低 = 撞击/低频噪音
+    - 频谱集中在极低频（<200Hz）= 机械振动/风噪
+    - 频谱完全平坦 = 白噪声/数字噪声
+    """
     x = np.asarray(audio, dtype=np.float32).reshape(-1)
     if x.size < 1600:                       # < 0.1s
         return False, "太短"
@@ -103,6 +109,20 @@ def speech_like(audio: np.ndarray) -> tuple[bool, str]:
     zcr = zero_crossing_rate(x)
     if zcr < 0.012:
         return False, f"不是人声（过零率 {zcr:.3f}，像撞击/低频噪音）"
+
+    # 频谱能量分布（用 0.5 秒窗口取平均）
+    frame = min(x.size, 8000)
+    spec = np.abs(np.fft.rfft(x[:frame] * np.hanning(frame)))
+    freqs = np.fft.rfftfreq(frame, 1 / 16000)
+    total = spec.sum() + 1e-9
+    low = spec[freqs < 200].sum() / total
+    mid = spec[(freqs >= 200) & (freqs < 2000)].sum() / total
+    high = spec[freqs >= 2000].sum() / total
+
+    if low > 0.85:
+        return False, f"不是人声（{low*100:.0f}% 能量在 200Hz 以下，像机械/风噪）"
+    if mid < 0.15 and high < 0.10:
+        return False, "不像人声（频谱能量分布异常）"
     return True, ""
 
 

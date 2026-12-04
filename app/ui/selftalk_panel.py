@@ -4,14 +4,14 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from .theme import ACCENT, BLUE, BORDER, CARD, CARD_SOFT, GREEN, PINK, TEXT, TEXT_DIM, TEXT_FAINT
+from .theme import ACCENT, BLUE, BORDER, CARD, CARD_SOFT, GREEN, PINK, TEXT, TEXT_DIM, TEXT_FAINT, YELLOW
 from .widgets import RoundedWindow, RoundButton, label
 
 PLACEHOLDER = "对着麦克风说一句中文试试…"
 AUTO_OPTIONS = {"关闭": "off", "自动复制日语": "ja", "自动复制英语": "en"}
 AUTO_REVERSE = {v: k for k, v in AUTO_OPTIONS.items()}
 
-WIDTH, HEIGHT = 478, 476
+WIDTH, HEIGHT = 478, 510
 
 
 class SelfTalkPanel(RoundedWindow):
@@ -50,7 +50,13 @@ class SelfTalkPanel(RoundedWindow):
         self.live_lbl = label(b, "", size=8, color=TEXT_FAINT, bg=CARD, wraplength=430,
                               justify="left")
         self.live_lbl.configure(textvariable=self.live_var)
-        self.live_lbl.pack(anchor="w", pady=(0, 6), **pad)
+        self.live_lbl.pack(anchor="w", pady=(0, 2), **pad)
+
+        self.hint_lbl = label(b, "💡 蓝牙耳机用通话模式时音质很差，识别会不准——"
+                                 "建议用有线麦或把耳机切到高质量模式",
+                              size=7, color=YELLOW, bg=CARD, wraplength=430,
+                              justify="left")
+        self.hint_lbl.pack(anchor="w", pady=(0, 6), **pad)
 
         tools = tk.Frame(b, bg=CARD)
         tools.pack(anchor="w", pady=(0, 8), **pad)

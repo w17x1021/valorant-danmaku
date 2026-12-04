@@ -139,17 +139,19 @@ class SelfTalk:
             res = asr.transcribe(audio, language=None if lang in ("", "auto") else lang,
                                  strict=True)
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+            raw_peak = getattr(self.segmenter, "last_peak", 0.0)  # VAD 归一化前的真实峰值
             if not res:
                 reason = getattr(asr, "last_reject", "") or "没听清"
-                self._log_utt(audio, peak, "", reason)
-                self.on_status("ready", f"{reason}（电平 {peak:.3f}）")
+                self._log_utt(audio, peak, "", reason, raw_peak)
+                self._dump_utterance(audio, tag="reject")
+                self.on_status("ready", f"{reason}（原始电平 {raw_peak:.4f}）")
                 continue
             text = (res.get("text") or "").strip()
             if len(text) < 2:
                 continue
             self.last_peak = peak
-            self._log_utt(audio, peak, text, "")
-            self._dump_utterance(audio)
+            self._log_utt(audio, peak, text, "", raw_peak)
+            self._dump_utterance(audio, tag="ok")
             src = res.get("lang") or "zh"
             if src not in ("zh", "en", "ja"):
                 src = "zh"
@@ -193,7 +195,8 @@ class SelfTalk:
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _log_utt(audio, peak: float, text: str, reject: str) -> None:
+    def _log_utt(audio, peak: float, text: str, reject: str,
+                 raw_peak: float = 0.0) -> None:
         """每句话都记一行：多长、多响、过零率、认出了什么/为什么丢掉。
 
         排查「说了但不识别」时，这一行就能判断是没收到人声、太短、还是被过滤。
@@ -206,17 +209,17 @@ class SelfTalk:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(f"{time.strftime('%H:%M:%S')} dur={x.size/16000:.2f}s "
-                         f"peak={peak:.4f} zcr={zcr:.3f} "
+                         f"raw={raw_peak:.4f} peak={peak:.4f} zcr={zcr:.3f} "
                          f"{'-> ' + text if text else '丢弃: ' + reject}\n")
         except Exception:  # noqa: BLE001
             pass
 
     @staticmethod
-    def _dump_utterance(audio: np.ndarray) -> None:
-        """把最近一句识别用的音频存下来，方便事后判断是「没声音」还是「听错」。"""
+    def _dump_utterance(audio: np.ndarray, tag: str = "ok") -> None:
+        """把每句识别用的音频存下来（成功和被丢弃的都存），方便事后分析质量。"""
         try:
             import wave
-            path = project_root() / "logs" / "last_utterance.wav"
+            path = project_root() / "logs" / f"last_utterance_{tag}.wav"
             path.parent.mkdir(parents=True, exist_ok=True)
             data = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
             with wave.open(str(path), "wb") as w:
