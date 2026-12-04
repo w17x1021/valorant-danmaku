@@ -419,6 +419,48 @@ class App:
             pass
         self._mic_win = MicPicker(self.panel, self)
 
+    def export_diagnostics(self) -> None:
+        """把日志 + 最近录音 + 配置打包到桌面，方便发回来排查（API key 会被抹掉）。"""
+        import json
+        import zipfile
+        from datetime import datetime
+
+        try:
+            root = project_root()
+            stamp = datetime.now().strftime("%m%d-%H%M")
+            out = Path.home() / "Desktop" / f"ValorantDanmaku-diag-{stamp}.zip"
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+                logs = root / "logs"
+                for f in sorted(logs.glob("*")) if logs.is_dir() else []:
+                    if f.is_file() and f.suffix.lower() in (".log", ".jsonl", ".wav", ".txt"):
+                        zf.write(f, f"logs/{f.name}")
+                cfg_path = root / "config.json"
+                if cfg_path.exists():
+                    try:
+                        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                        for k in ("llm_key", "openai_key"):
+                            if data.get(k):
+                                data[k] = "***已抹掉***"
+                        zf.writestr("config.json",
+                                    json.dumps(data, ensure_ascii=False, indent=2))
+                    except Exception:  # noqa: BLE001
+                        pass
+                summary = [
+                    f"frozen={getattr(sys, 'frozen', False)}",
+                    f"exe={sys.executable}",
+                    f"asr_model={getattr(self.cfg, 'asr_model', '')}",
+                    f"asr_device={getattr(self.cfg, 'asr_device', '')}",
+                    f"mic_device={getattr(self.cfg, 'mic_device', None)}",
+                    f"selftalk={type(self.selftalk).__name__ if self.selftalk else None}",
+                    f"asr_ready={getattr(self.asr, 'ready', None)}",
+                    f"asr_device_used={getattr(self.asr, 'device_used', '')}",
+                    f"asr_error={getattr(self.asr, 'error', '')}",
+                ]
+                zf.writestr("summary.txt", "\n".join(summary) + "\n")
+            self.toast(f"诊断包已存到桌面：{out.name}")
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"导出失败：{exc}")
+
     def _on_self_result(self, res: dict) -> None:
         self.ui_queue.put(lambda r=dict(res): self._show_self(r))
 

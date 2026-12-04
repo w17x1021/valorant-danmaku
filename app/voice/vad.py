@@ -17,10 +17,10 @@ import numpy as np
 SR = 16000
 FRAME = 480          # 30ms
 
-ABS_FLOOR = 4e-4     # 绝对下限：比这还小就当静音（数字静音、纯底噪）
-NOISE_MULT = 2.4     # 门限至少是底噪的多少倍
-LOUD_RATIO = 0.10    # 至少要达到近期最响帧的 10%
-ONSET_FRAMES = 2     # 连续 2 帧超门限才开始，防抖
+ABS_FLOOR = 2e-4     # 绝对下限：比这还小就当静音（数字静音、纯底噪）
+NOISE_MULT = 3.5     # 门限至少是底噪的多少倍（提高=减少噪音误触）
+LOUD_RATIO = 0.08    # 至少要达到近期最响帧的 8%（降低=小声也能触发）
+ONSET_FRAMES = 3     # 连续 3 帧超门限才开始，防抖
 HIST_FRAMES = 150    # 滑动窗口 4.5 秒
 
 

@@ -141,12 +141,14 @@ class SelfTalk:
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if not res:
                 reason = getattr(asr, "last_reject", "") or "没听清"
+                self._log_utt(audio, peak, "", reason)
                 self.on_status("ready", f"{reason}（电平 {peak:.3f}）")
                 continue
             text = (res.get("text") or "").strip()
             if len(text) < 2:
                 continue
             self.last_peak = peak
+            self._log_utt(audio, peak, text, "")
             self._dump_utterance(audio)
             src = res.get("lang") or "zh"
             if src not in ("zh", "en", "ja"):
@@ -190,6 +192,25 @@ class SelfTalk:
         return snapshot.get("ja", ""), snapshot.get("en", "")
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _log_utt(audio, peak: float, text: str, reject: str) -> None:
+        """每句话都记一行：多长、多响、过零率、认出了什么/为什么丢掉。
+
+        排查「说了但不识别」时，这一行就能判断是没收到人声、太短、还是被过滤。
+        """
+        try:
+            import numpy as _np
+            x = _np.asarray(audio, dtype=_np.float32).reshape(-1)
+            zcr = float(_np.mean(_np.abs(_np.diff(_np.sign(x))) > 0)) if x.size > 1 else 0.0
+            path = project_root() / "logs" / "asr.log"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(f"{time.strftime('%H:%M:%S')} dur={x.size/16000:.2f}s "
+                         f"peak={peak:.4f} zcr={zcr:.3f} "
+                         f"{'-> ' + text if text else '丢弃: ' + reject}\n")
+        except Exception:  # noqa: BLE001
+            pass
+
     @staticmethod
     def _dump_utterance(audio: np.ndarray) -> None:
         """把最近一句识别用的音频存下来，方便事后判断是「没声音」还是「听错」。"""

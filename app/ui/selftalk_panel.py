@@ -54,12 +54,12 @@ class SelfTalkPanel(RoundedWindow):
 
         tools = tk.Frame(b, bg=CARD)
         tools.pack(anchor="w", pady=(0, 8), **pad)
-        RoundButton(tools, "测试麦克风", command=self.app.diagnose_mic, width=92,
+        RoundButton(tools, "测试麦克风", command=self.app.diagnose_mic, width=84,
                     height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left")
-        RoundButton(tools, "选择麦克风", command=self.app.open_mic_picker, width=92,
-                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(6, 0))
-        RoundButton(tools, "声音设置", command=self.app.open_sound_settings, width=76,
-                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(6, 0))
+        RoundButton(tools, "选择麦克风", command=self.app.open_mic_picker, width=84,
+                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(5, 0))
+        RoundButton(tools, "导出诊断", command=self.app.export_diagnostics, width=76,
+                    height=26, kind="ghost", bg=CARD, font_size=8).pack(side="left", padx=(5, 0))
 
         self.zh_lbl = self._block(b, "中文识别", TEXT_DIM)
         self.zh_lbl.pack_configure(pady=(0, 6))
