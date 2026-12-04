@@ -10,8 +10,11 @@ from .widgets import RoundedWindow, RoundButton, label
 PLACEHOLDER = "对着麦克风说一句中文试试…"
 AUTO_OPTIONS = {"关闭": "off", "自动复制日语": "ja", "自动复制英语": "en"}
 AUTO_REVERSE = {v: k for k, v in AUTO_OPTIONS.items()}
+SPEED_OPTIONS = {"本地优先（秒出机翻，大模型升级）": "local_first",
+                 "模型优先（等大模型，失败退机翻）": "model_first"}
+SPEED_REVERSE = {v: k for k, v in SPEED_OPTIONS.items()}
 
-WIDTH, HEIGHT = 478, 510
+WIDTH, HEIGHT = 478, 550
 
 
 class SelfTalkPanel(RoundedWindow):
@@ -72,15 +75,25 @@ class SelfTalkPanel(RoundedWindow):
         self.ja_value, row_ja, self.ja_lbl = self._block_with_button(b, "日语", PINK)
         self.en_value, row_en, self.en_lbl = self._block_with_button(b, "英语", BLUE)
 
-        # ---- 自动复制 ----
+        # ---- 自动复制 + 翻译速度模式 ----
         bottom = tk.Frame(b, bg=CARD)
-        bottom.pack(side="bottom", fill="x", pady=(4, 12), **pad)
+        bottom.pack(side="bottom", fill="x", pady=(4, 4), **pad)
         label(bottom, "识别完自动复制", size=9, color=TEXT_DIM).pack(side="left")
         self.auto_var = tk.StringVar(value=AUTO_REVERSE.get(self.app.cfg.selftalk_auto_copy, "关闭"))
         combo = ttk.Combobox(bottom, textvariable=self.auto_var, state="readonly",
                              width=13, values=list(AUTO_OPTIONS))
         combo.pack(side="left", padx=(8, 0))
         combo.bind("<<ComboboxSelected>>", self._on_auto)
+
+        speed_row = tk.Frame(b, bg=CARD)
+        speed_row.pack(side="bottom", fill="x", pady=(0, 4), **pad)
+        label(speed_row, "翻译策略", size=9, color=TEXT_DIM).pack(side="left")
+        self.speed_var = tk.StringVar(
+            value=SPEED_REVERSE.get(self.app.cfg.translate_speed_mode, "local_first"))
+        speed_combo = ttk.Combobox(speed_row, textvariable=self.speed_var,
+                                   state="readonly", width=28, values=list(SPEED_OPTIONS))
+        speed_combo.pack(side="left", padx=(8, 0))
+        speed_combo.bind("<<ComboboxSelected>>", self._on_speed)
 
         hint = tk.Frame(b, bg=CARD)
         hint.pack(side="bottom", fill="x", padx=18, pady=(0, 8))
@@ -125,6 +138,11 @@ class SelfTalkPanel(RoundedWindow):
     def _on_auto(self, _evt=None) -> None:
         self.app.cfg.selftalk_auto_copy = AUTO_OPTIONS.get(self.auto_var.get(), "off")
         self.app.cfg.save()
+
+    def _on_speed(self, _evt=None) -> None:
+        self.app.cfg.translate_speed_mode = SPEED_OPTIONS.get(self.speed_var.get(), "local_first")
+        self.app.cfg.save()
+        self.set_status(f"翻译策略已切换：{self.speed_var.get()}")
 
     def set_status(self, text: str) -> None:
         self.status_var.set(text)

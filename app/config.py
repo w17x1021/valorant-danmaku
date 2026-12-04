@@ -116,6 +116,9 @@ class Config:
     llm_temperature: float = 0.1                  # 翻译要稳，别发散
     llm_max_tokens: int = 200                     # 短句够用，越小越快
 
+    # ---------- 翻译速度策略 ----------
+    translate_speed_mode: str = "local_first"     # local_first=机翻秒出+大模型升级 / model_first=等大模型
+
     # ---------- 弹幕外观 ----------
     font_family: str = "Microsoft YaHei UI"
     display_mode: str = "box"                     # box=屏幕下方字幕框 / scroll=全屏滚动

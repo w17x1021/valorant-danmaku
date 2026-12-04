@@ -162,15 +162,100 @@ class SelfTalk:
                 src = "zh"
             self.last_text = text
             self.on_status("translating", f"「{text}」→ 翻译中…")
-            ja, en, src_tag = self._translate_pair(text, src)
+
+            mode = str(getattr(self.cfg, "translate_speed_mode", "local_first") or "local_first")
+            if mode == "local_first":
+                self._translate_dual(text, src)
+            else:
+                ja, en, src_tag = self._translate_pair(text, src)
+                self.count += 1
+                self.translated += 1
+                self.last = {"zh": text, "ja": ja, "en": en, "src": src,
+                             "src_tag": src_tag, "ts": time.time()}
+                self.on_result(dict(self.last))
+                good_status = f"已翻译 {self.translated} 句 · {src_tag}"
+                self._last_good_status = good_status
+                self.on_status("ready", good_status)
+
+    # ------------------------------------------------------------------
+    def _translate_dual(self, text: str, src: str) -> None:
+        """双轨翻译：机翻秒出 + 大模型升级。
+
+        1. 先用机翻/缓存/术语出结果（~200ms），立刻显示
+        2. 后台跑大模型翻译（~1-2s），好了就替换
+        3. 用户永远看到东西，大模型好的时候自动升级
+        """
+        tr = self.translator
+        if tr is None:
+            return
+        targets = [t for t in ("ja", "en") if t != src]
+        if not targets:
+            return
+
+        # 第一步：秒出机翻
+        fast_out: dict[str, str] = {}
+        fast_provs: list[str] = []
+        lock = threading.Lock()
+
+        def fast_job(tgt: str) -> None:
+            try:
+                r = tr.translate_to_fast(text, src, tgt)
+                val = (r.text if r else "") or ""
+                prov = (r.provider if r else "") or ""
+            except Exception:  # noqa: BLE001
+                val, prov = "", ""
+            with lock:
+                fast_out[tgt] = val
+                if prov:
+                    fast_provs.append(prov)
+
+        threads = [threading.Thread(target=fast_job, args=(t,), daemon=True,
+                                    name=f"fast-{t}") for t in targets]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+        with lock:
+            snap = dict(fast_out)
+            provs = list(fast_provs)
+
+        ja, en = snap.get("ja", ""), snap.get("en", "")
+        tag = self._source_tag(provs, self.cfg) if provs else ""
+
+        # 机翻有结果就先显示
+        if ja or en:
             self.count += 1
             self.translated += 1
             self.last = {"zh": text, "ja": ja, "en": en, "src": src,
-                         "src_tag": src_tag, "ts": time.time()}
+                         "src_tag": tag or "🔄 免费机翻", "ts": time.time()}
             self.on_result(dict(self.last))
-            good_status = f"已翻译 {self.translated} 句 · {src_tag}"
-            self._last_good_status = good_status
-            self.on_status("ready", good_status)
+            status = f"已翻译 {self.translated} 句 · {tag or '🔄 免费机翻'}"
+            self._last_good_status = status
+            self.on_status("ready", status)
+
+        # 第二步：后台跑大模型升级
+        if tr.llm_provider is None:
+            return    # 没配大模型，机翻就是最终结果
+
+        def upgrade_job() -> None:
+            try:
+                ja2, en2, tag2 = self._translate_pair(text, src)
+            except Exception:  # noqa: BLE001
+                return
+            # 大模型结果和机翻一样就不用替换
+            if ja2 == ja and en2 == en:
+                return
+            if not ja2 and not en2:
+                return
+            self.translated += 1
+            self.last = {"zh": text, "ja": ja2 or ja, "en": en2 or en, "src": src,
+                         "src_tag": tag2, "ts": time.time()}
+            self.on_result(dict(self.last))
+            status = f"已翻译 {self.translated} 句 · {tag2} ↑已升级"
+            self._last_good_status = status
+            self.on_status("ready", status)
+
+        threading.Thread(target=upgrade_job, daemon=True, name="llm-upgrade").start()
 
     # ------------------------------------------------------------------
     def _translate_pair(self, text: str, src: str) -> tuple[str, str, str]:

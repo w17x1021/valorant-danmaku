@@ -553,3 +553,53 @@ class Translator:
                 self._bad_until[p.name] = now + (20 if is_llm else 45)
                 self.last_error = f"{p.label or p.name}: {exc}"
         return Translation(text, "未翻译", src)
+
+    def translate_to_fast(self, text: str, src: str, tgt: str) -> Optional[Translation]:
+        """只走免费机翻/缓存/术语（跳过大模型），200ms 内出结果。
+
+        用于「本地优先」模式：先秒出机翻，大模型好了再升级。
+        """
+        text = clean_text(text)
+        if not text:
+            return None
+        if src == tgt:
+            return Translation(text, "原文", src)
+        key = f"{src}>{tgt}|{text.lower()}"
+        with self._lock:
+            hit = self._cache.get(key)
+            prov = self._cache_prov.get(key, "")
+        if hit:
+            label = f"缓存({prov})" if prov else "缓存"
+            return Translation(hit, label, src)
+
+        # 术语直译（英文短句命中就直接用）
+        if src == "en":
+            short = text.lower().strip(" .!?~")
+            if short in CALLOUTS:
+                out = CALLOUTS[short]
+                self._store(key, out, "术语")
+                return Translation(out, "术语", src)
+
+        machine = text
+        if src == "zh":
+            from .game_terms import normalize_zh
+            machine = normalize_zh(text)
+
+        now = time.time()
+        for p in self.providers:
+            if p is self.llm_provider:          # 跳过大模型
+                continue
+            if self._bad_until.get(p.name, 0) > now:
+                continue
+            try:
+                out = p.translate(machine, src, tgt, timeout=3.0)  # type: ignore[call-arg]
+                out = clean_text(out)
+                if out:
+                    if tgt == "ja":
+                        from .agents import en_names_to_ja
+                        out = en_names_to_ja(out)
+                    self._store(key, out, p.label or p.name)
+                    return Translation(out, p.name, src)
+            except Exception:  # noqa: BLE001
+                continue
+        return None

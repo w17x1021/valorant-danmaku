@@ -106,6 +106,11 @@ def system_prompt(tgt: str, src: str | None = None) -> str:
     return SYSTEM_OUT.format(target=TARGET_NAMES.get(str(tgt), "英语"))
 
 
+def fast_max_tokens() -> int:
+    """翻译短句用的 token 上限：越小越快。一般译文 < 50 token。"""
+    return 80
+
+
 def normalize_base(base: str) -> str:
     """把用户随手填的地址补成可用的 base_url。"""
     base = (base or "").strip().rstrip("/")
