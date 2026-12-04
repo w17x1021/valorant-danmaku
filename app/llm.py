@@ -50,8 +50,8 @@ PRESETS: list[Preset] = [
            "https://api.deepseek.com/v1", "deepseek-chat", True,
            "充 10 块能用很久；延迟约 0.5~1.2s"),
     Preset("xiaomi", "小米 MiMo（国内直连）", "online",
-           "https://api-mimo.xiaomi.com/v1", "MiMo-V2.5", True,
-           "小米大模型 API；密钥 sk- 开头。模型名可在「拉取列表」里选"),
+           "https://api.xiaomimimo.com/v1", "mimo-v2.6-flash", True,
+           "小米大模型 API；密钥 sk- 开头。模型可用「拉取列表」选（mimo-v2.6-flash 最快）"),
     # ===== 其他在线模型 =====
     Preset("siliconflow", "硅基流动 SiliconFlow（有免费额度）", "online",
            "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct", True,
