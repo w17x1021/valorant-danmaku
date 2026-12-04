@@ -10,6 +10,7 @@ cache/
 
 # 构建产物
 build/
+build-core/
 dist/
 dist_installer/
 *.spec
