@@ -163,7 +163,7 @@ class SelfTalk:
             self.last = {"zh": text, "ja": ja, "en": en, "src": src,
                          "src_tag": src_tag, "ts": time.time()}
             self.on_result(dict(self.last))
-            self.on_status("ready", f"已翻译 {self.translated} 句")
+            self.on_status("ready", f"已翻译 {self.translated} 句 · {src_tag}")
 
     # ------------------------------------------------------------------
     def _translate_pair(self, text: str, src: str) -> tuple[str, str, str]:
@@ -201,17 +201,27 @@ class SelfTalk:
         with lock:
             snapshot = dict(out)
             provs = list(providers)
-        tag = self._source_tag(provs)
+        tag = self._source_tag(provs, self.cfg)
         return snapshot.get("ja", ""), snapshot.get("en", ""), tag
 
     @staticmethod
-    def _source_tag(providers: list[str]) -> str:
+    def _source_tag(providers: list[str], cfg=None) -> str:
         """把 provider 名字翻译成人能看懂的来源标记。"""
         if not providers:
             return ""
         names = set(providers)
         if names & {"llm", "openai"}:
-            return "🤖 在线大模型"
+            # 显示具体用的哪个引擎（豆包/DeepSeek/小米等）
+            try:
+                from .. import llm as llm_mod
+                if cfg is None:
+                    from ..config import Config
+                    cfg = Config()
+                s = llm_mod.effective(cfg)
+                label = s.label.split("（")[0].strip()   # 去掉括号说明
+                return f"🤖 {label}"
+            except Exception:  # noqa: BLE001
+                return "🤖 在线大模型"
         if "缓存" in names:
             return "⚡ 缓存"
         if "术语" in names:
