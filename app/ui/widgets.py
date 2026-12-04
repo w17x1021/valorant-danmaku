@@ -67,7 +67,6 @@ class RoundedWindow(tk.Toplevel):
         self.withdraw()
         self.title(title)          # 给系统一个标题，单实例找窗口时靠它
         self.overrideredirect(True)
-        self.attributes("-topmost", True)
         self.configure(bg=MAGIC)
         self._cw, self._ch, self._rad = width, height, radius
         self._on_close = on_close
@@ -109,6 +108,25 @@ class RoundedWindow(tk.Toplevel):
         self.bind("<Escape>", lambda e: self._close())
 
         self.show_at_default()
+        self._keep_topmost()
+
+    def _keep_topmost(self) -> None:
+        """智能置顶：游戏全屏或本窗口有焦点时才置顶，否则退后。
+
+        之前无条件 topmost，导致用户在桌面/浏览器时面板也盖在最上面。
+        """
+        try:
+            if not self.winfo_exists():
+                return
+            from .topmost import game_in_foreground
+            focused = self.focus_get() is not None
+            if game_in_foreground() or focused:
+                self.attributes("-topmost", True)
+            else:
+                self.attributes("-topmost", False)
+            self.after(800, self._keep_topmost)
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------------
     def show_at_default(self) -> None:
